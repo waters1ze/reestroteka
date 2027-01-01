@@ -6,7 +6,8 @@ import {
   validateUploadMeta,
   sanitizeExternalUrl,
   csvCell,
-  verifyCsrf
+  verifyCsrf,
+  checkRateLimit
 } from '../src/security.js';
 
 test('scrypt password hashing verifies correct password and rejects wrong password', () => {
@@ -53,4 +54,29 @@ test('CSRF guard requires custom header and rejects foreign origins on mutating 
   assert.equal(verifyCsrf({ method: 'POST', headers: {} }), false);
   assert.equal(verifyCsrf({ method: 'POST', headers: { 'x-requested-with': 'reestroteka', origin: 'https://evil.example' } }), false);
   assert.equal(verifyCsrf({ method: 'POST', headers: { 'x-requested-with': 'reestroteka', origin: 'http://localhost:8080' } }), true);
+});
+
+test('upload validation enforces file size limits and rejects double/hidden extensions', () => {
+  const hugePdf = validateUploadMeta({ fileName: 'big.pdf', mimeType: 'application/pdf', sizeBytes: 100 * 1024 * 1024, purpose: 'attachment' });
+  assert.equal(hugePdf.ok, false);
+
+  const zero = validateUploadMeta({ fileName: 'empty.pdf', mimeType: 'application/pdf', sizeBytes: 0, purpose: 'attachment' });
+  assert.equal(zero.ok, false);
+
+  const shell = validateUploadMeta({ fileName: 'report.pdf.sh', mimeType: 'application/x-sh', sizeBytes: 120, purpose: 'attachment' });
+  assert.equal(shell.ok, false);
+});
+
+test('rate limiter enforces max hits using in-memory fallback when Redis is unavailable', async () => {
+  const key = 'test-rl-' + Date.now();
+  assert.equal(await checkRateLimit(null, key, 2, 60), true);
+  assert.equal(await checkRateLimit(null, key, 2, 60), true);
+  assert.equal(await checkRateLimit(null, key, 2, 60), false);
+});
+
+test('upload sanitizer cleans weird characters and preserves safe extensions', () => {
+  const res = validateUploadMeta({ fileName: 'Мой отчёт (финал)!!.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', sizeBytes: 4096, purpose: 'attachment' });
+  assert.equal(res.ok, true);
+  assert.equal(res.ext, 'docx');
+  assert.ok(res.objectKey.endsWith('.docx'));
 });

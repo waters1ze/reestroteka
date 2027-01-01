@@ -5,6 +5,7 @@
 
   const ui = {
     workspace: 'catalog', // 'catalog' | 'rules' | 'my' | 'moderator' | 'admin'
+    myFilter: 'all',      // 'all' | 'draft' | 'review' | 'revision' | 'published'
     modTab: 'notifs',     // 'notifs' | 'queue' | 'users'
     notifFilter: 'all',   // 'all' | 'unread' | 'submission' | 'account'
     adminTab: 'groups',   // 'groups' | 'items' | 'users' | 'settings'
@@ -380,6 +381,60 @@
     if (location.hash.indexOf('#item=') === 0 && window.history && history.replaceState) {
       history.replaceState(null, '', location.pathname + location.search);
     }
+  }
+
+  function openConfirmModal(opts) {
+    openModal(
+      '<div class="dialog-head">' +
+        '<div><h2>' + D.escapeHtml(opts.title || 'Подтвердите действие') + '</h2></div>' +
+        '<button type="button" class="btn-icon" id="cfm-close" aria-label="Закрыть">' + V.icon('x', 16) + '</button>' +
+      '</div>' +
+      '<div class="dialog-body"><p class="confirm-msg">' + D.escapeHtml(opts.text || '') + '</p></div>' +
+      '<div class="dialog-foot">' +
+        '<button type="button" class="btn" id="cfm-cancel">' + D.escapeHtml(opts.cancelLabel || 'Отмена') + '</button>' +
+        '<button type="button" class="btn ' + (opts.danger ? 'btn-danger' : 'btn-solid') + '" id="cfm-ok">' + D.escapeHtml(opts.confirmLabel || 'Подтвердить') + '</button>' +
+      '</div>',
+      'narrow'
+    );
+    overlay.querySelector('#cfm-close').onclick = function () { closeModal(true); };
+    overlay.querySelector('#cfm-cancel').onclick = function () { closeModal(true); };
+    overlay.querySelector('#cfm-ok').onclick = function () {
+      const fn = opts.onConfirm;
+      closeModal(true);
+      if (typeof fn === 'function') fn();
+    };
+  }
+
+  function openPromptModal(opts) {
+    openModal(
+      '<form id="prm-form">' +
+        '<div class="dialog-head">' +
+          '<div><h2>' + D.escapeHtml(opts.title || 'Изменение') + '</h2></div>' +
+          '<button type="button" class="btn-icon" id="prm-close" aria-label="Закрыть">' + V.icon('x', 16) + '</button>' +
+        '</div>' +
+        '<div class="dialog-body">' +
+          '<div class="form-field"><label>' + D.escapeHtml(opts.label || 'Значение') + '</label>' +
+          '<input id="prm-input" class="field" required value="' + D.escapeHtml(opts.value || '') + '" placeholder="' + D.escapeHtml(opts.placeholder || '') + '"></div>' +
+        '</div>' +
+        '<div class="dialog-foot">' +
+          '<button type="button" class="btn" id="prm-cancel">Отмена</button>' +
+          '<button type="submit" class="btn btn-solid">' + D.escapeHtml(opts.confirmLabel || 'Сохранить') + '</button>' +
+        '</div>' +
+      '</form>',
+      'narrow'
+    );
+    const inp = overlay.querySelector('#prm-input');
+    setTimeout(function () { inp.focus(); inp.select(); }, 20);
+    overlay.querySelector('#prm-close').onclick = function () { closeModal(true); };
+    overlay.querySelector('#prm-cancel').onclick = function () { closeModal(true); };
+    overlay.querySelector('#prm-form').onsubmit = function (e) {
+      e.preventDefault();
+      const val = inp.value.trim();
+      if (!val) return;
+      const fn = opts.onSubmit;
+      closeModal(true);
+      if (typeof fn === 'function') fn(val);
+    };
   }
 
   function statusHtml(stageId) {
@@ -923,7 +978,16 @@
   function renderMyWorkspace(root) {
     const user = D.getCurrentUser();
     if (!user) { goCatalog('all', 'all', false); return; }
-    const mine = D.getItems().filter(function (x) { return x.ownerId === user.id; });
+    const allMine = D.getItems().filter(function (x) { return x.ownerId === user.id; });
+    const draftsCnt = allMine.filter(function (x) { return x.stage === 'draft'; }).length;
+    const reviewCnt = allMine.filter(function (x) { return x.stage === 'review'; }).length;
+    const revCnt = allMine.filter(function (x) { return x.stage === 'revision'; }).length;
+    const pubCnt = allMine.filter(function (x) { return ['published', 'featured', 'laureate'].indexOf(x.stage) !== -1; }).length;
+    const mine = allMine.filter(function (x) {
+      if (ui.myFilter === 'all') return true;
+      if (ui.myFilter === 'published') return ['published', 'featured', 'laureate'].indexOf(x.stage) !== -1;
+      return x.stage === ui.myFilter;
+    });
     const notice = !user.approved
       ? '<div class="note-box">Ваш аккаунт ожидает подтверждения модератором. Вы уже можете готовить черновики и загружать файлы — после утверждения работы появятся в общем каталоге.</div>'
       : '';
@@ -934,14 +998,30 @@
         '<button type="button" class="btn btn-solid" id="my-add">' + V.icon('plus', 14) + '<span>Подать новую работу</span></button>' +
       '</div>' +
       notice +
+      '<div class="ws-stats">' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + allMine.length + '</div><div class="ws-stat-label">Всего работ</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + draftsCnt + '</div><div class="ws-stat-label">Черновики</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + reviewCnt + (revCnt ? ' / ' + revCnt + ' дораб.' : '') + '</div><div class="ws-stat-label">На проверке</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + pubCnt + '</div><div class="ws-stat-label">Опубликовано</div></div>' +
+      '</div>' +
+      (allMine.length
+        ? '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            [['all', 'Все'], ['draft', 'Черновики'], ['review', 'На проверке'], ['revision', 'На доработке'], ['published', 'Опубликовано']].map(function (f) {
+              return '<button type="button" class="chip' + (ui.myFilter === f[0] ? ' active' : '') + '" data-myf="' + f[0] + '">' + f[1] + '</button>';
+            }).join('') +
+          '</div>'
+        : '') +
       (mine.length
         ? '<div class="registry">' +
             '<div class="reg-row head"><div>Индекс</div><div>Название</div><div class="hide-sm">Обновлено</div><div class="hide-sm">Раздел</div><div>Статус</div></div>' +
             mine.map(function (it) {
+              const revBlock = it.stage === 'revision'
+                ? '<div class="my-rev-note"><span><strong>Замечание модератора:</strong> ' + D.escapeHtml(it.reviewNote || 'Уточните материалы и отправьте работу повторно.') + '</span><button type="button" class="btn sm btn-solid" data-my-fix="' + D.escapeHtml(it.id) + '">Исправить</button></div>'
+                : '';
               return (
-                '<div class="reg-row" data-open="' + D.escapeHtml(it.id) + '">' +
+                '<div class="reg-row" data-open="' + D.escapeHtml(it.id) + '" tabindex="0">' +
                   '<div class="reg-code">' + D.escapeHtml(it.code) + '</div>' +
-                  '<div><div class="reg-title">' + D.escapeHtml(it.title) + mediaHintsHtml(it) + '</div><div class="reg-sub">' + D.escapeHtml(it.nomination) + '</div></div>' +
+                  '<div><div class="reg-title">' + D.escapeHtml(it.title) + mediaHintsHtml(it) + '</div><div class="reg-sub">' + D.escapeHtml(it.nomination) + '</div>' + revBlock + '</div>' +
                   '<div class="hide-sm mono" style="font-size:12px;color:var(--ink-3);">' + D.escapeHtml(it.updatedAt) + '</div>' +
                   '<div class="hide-sm reg-path"><strong>' + D.escapeHtml(D.getGroup(it.group).short) + '</strong>' + D.escapeHtml(D.getSubgroup(it.group, it.subgroup).name) + '</div>' +
                   '<div>' + statusHtml(it.stage) + '</div>' +
@@ -949,11 +1029,18 @@
               );
             }).join('') +
           '</div>'
-        : '<div class="empty-box">У вас пока нет загруженных работ. Нажмите «Подать новую работу», чтобы прикрепить PDF, DOCX или видео.</div>');
+        : '<div class="empty-box">' + (allMine.length ? 'В выбранном статусе работ нет.' : 'У вас пока нет загруженных работ. Нажмите «Подать новую работу», чтобы прикрепить PDF, DOCX или видео.') + '</div>');
 
     root.querySelector('#my-add').onclick = function () { openForm(); };
+    root.querySelectorAll('[data-myf]').forEach(function (b) {
+      b.onclick = function () { ui.myFilter = b.getAttribute('data-myf'); render(); };
+    });
+    root.querySelectorAll('[data-my-fix]').forEach(function (b) {
+      b.onclick = function (e) { e.stopPropagation(); openForm(b.getAttribute('data-my-fix')); };
+    });
     root.querySelectorAll('[data-open]').forEach(function (el) {
       el.onclick = function () { openDossier(el.getAttribute('data-open')); };
+      el.onkeydown = function (e) { if (e.key === 'Enter') openDossier(el.getAttribute('data-open')); };
     });
   }
 
@@ -1423,38 +1510,62 @@
     root.querySelectorAll('[data-g-ren]').forEach(function (b) {
       b.onclick = function () {
         const g = D.getGroup(b.getAttribute('data-g-ren'));
-        const next = prompt('Новое название группы:', g.name);
-        if (next && next.trim()) {
-          const shortName = next.trim().slice(0, 18);
-          if (isApiActive()) {
-            window.ArchiveApi.renameGroup(g.id, next.trim(), shortName).then(function () { toast('Группа переименована'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
-            return;
+        openPromptModal({
+          title: 'Переименовать группу',
+          label: 'Новое название группы',
+          value: g.name,
+          placeholder: 'Например, Робототехника',
+          confirmLabel: 'Сохранить',
+          onSubmit: function (next) {
+            const shortName = next.slice(0, 18);
+            if (isApiActive()) {
+              window.ArchiveApi.renameGroup(g.id, next, shortName).then(function () { toast('Группа переименована'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+              return;
+            }
+            D.renameGroup(g.id, next, shortName);
+            toast('Группа переименована');
           }
-          D.renameGroup(g.id, next.trim(), shortName);
-          toast('Группа переименована');
-        }
+        });
       };
     });
     root.querySelectorAll('[data-g-del]').forEach(function (b) {
       b.onclick = function () {
         const gid = b.getAttribute('data-g-del');
-        if (isApiActive()) {
-          window.ArchiveApi.deleteGroup(gid).then(function () { toast('Группа удалена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
-          return;
-        }
-        if (!D.deleteGroup(gid)) toast('Нельзя удалить последнюю группу');
-        else toast('Группа удалена');
+        const g = D.getGroup(gid);
+        openConfirmModal({
+          title: 'Удалить группу?',
+          text: 'Группа «' + g.name + '» будет удалена, а её работы перенесутся в первый доступный раздел.',
+          confirmLabel: 'Удалить группу',
+          danger: true,
+          onConfirm: function () {
+            if (isApiActive()) {
+              window.ArchiveApi.deleteGroup(gid).then(function () { toast('Группа удалена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+              return;
+            }
+            if (!D.deleteGroup(gid)) toast('Нельзя удалить последнюю группу');
+            else toast('Группа удалена');
+          }
+        });
       };
     });
     root.querySelectorAll('[data-sg-del]').forEach(function (b) {
       b.onclick = function () {
         const pair = b.getAttribute('data-sg-del').split('|');
-        if (isApiActive()) {
-          window.ArchiveApi.deleteSubgroup(pair[1]).then(function () { toast('Подгруппа удалена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
-          return;
-        }
-        if (!D.deleteSubgroup(pair[0], pair[1])) toast('В группе должна оставаться минимум одна подгруппа');
-        else toast('Подгруппа удалена');
+        const sg = D.getSubgroup(pair[0], pair[1]);
+        openConfirmModal({
+          title: 'Удалить подгруппу?',
+          text: 'Подгруппа «' + sg.name + '» будет удалена. Записи перейдут в соседнюю подгруппу.',
+          confirmLabel: 'Удалить',
+          danger: true,
+          onConfirm: function () {
+            if (isApiActive()) {
+              window.ArchiveApi.deleteSubgroup(pair[1]).then(function () { toast('Подгруппа удалена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+              return;
+            }
+            if (!D.deleteSubgroup(pair[0], pair[1])) toast('В группе должна оставаться минимум одна подгруппа');
+            else toast('Подгруппа удалена');
+          }
+        });
       };
     });
     root.querySelectorAll('[data-sg-form]').forEach(function (f) {
@@ -1481,13 +1592,22 @@
     root.querySelectorAll('[data-del-item]').forEach(function (b) {
       b.onclick = function () {
         const id = b.getAttribute('data-del-item');
-        if (isApiActive()) {
-          window.ArchiveApi.deleteItem(id).then(function () { toast('Запись и её файлы удалены'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
-          return;
-        }
-        const orphans = D.deleteItem(id);
-        S.removeFiles(orphans);
-        toast('Запись и её файлы удалены');
+        const it = D.getItem(id);
+        openConfirmModal({
+          title: 'Удалить запись?',
+          text: 'Работа ' + (it ? ('№ ' + it.code + ' «' + it.title + '»') : '') + ' и все прикреплённые файлы будут удалены безвозвратно.',
+          confirmLabel: 'Удалить запись',
+          danger: true,
+          onConfirm: function () {
+            if (isApiActive()) {
+              window.ArchiveApi.deleteItem(id).then(function () { toast('Запись и её файлы удалены'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+              return;
+            }
+            const orphans = D.deleteItem(id);
+            S.removeFiles(orphans);
+            toast('Запись и её файлы удалены');
+          }
+        });
       };
     });
 
@@ -1537,12 +1657,21 @@
     root.querySelectorAll('[data-u-del]').forEach(function (b) {
       b.onclick = function () {
         const id = b.getAttribute('data-u-del');
-        if (isApiActive()) {
-          window.ArchiveApi.deleteUser(id).then(function () { toast('Аккаунт удалён'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
-          return;
-        }
-        D.deleteUser(id);
-        toast('Аккаунт удалён');
+        const u = D.getUsers().find(function (x) { return x.id === id; });
+        openConfirmModal({
+          title: 'Удалить аккаунт?',
+          text: 'Учётная запись «' + (u ? u.name : id) + '» будет удалена из системы.',
+          confirmLabel: 'Удалить аккаунт',
+          danger: true,
+          onConfirm: function () {
+            if (isApiActive()) {
+              window.ArchiveApi.deleteUser(id).then(function () { toast('Аккаунт удалён'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+              return;
+            }
+            D.deleteUser(id);
+            toast('Аккаунт удалён');
+          }
+        });
       };
     });
 
@@ -1610,10 +1739,18 @@
     };
     const rd = root.querySelector('#adm-reset-demo');
     if (rd) rd.onclick = function () {
-      S.clearAll();
-      ui.workspace = 'catalog';
-      D.resetDemo();
-      toast('Демо-база и загруженные файлы очищены');
+      openConfirmModal({
+        title: 'Сбросить демо-базу?',
+        text: 'Все локальные изменения, добавленные записи и загруженные в браузер файлы будут очищены до исходного состояния.',
+        confirmLabel: 'Сбросить всё',
+        danger: true,
+        onConfirm: function () {
+          S.clearAll();
+          ui.workspace = 'catalog';
+          D.resetDemo();
+          toast('Демо-база и загруженные файлы очищены');
+        }
+      });
     };
   }
 
@@ -1863,7 +2000,12 @@
         b.onclick = function () {
           const f = atts.find(function (x) { return x.id === b.getAttribute('data-dl-id'); });
           if (!f) return;
-          if (f.stored === 'idb') {
+          if (f.stored === 's3' || (isApiActive() && f.stored !== 'demo-pdf' && f.stored !== 'demo-docx')) {
+            window.ArchiveApi.getFileUrl(f.id, true).then(function (res) {
+              const a = document.createElement('a');
+              a.href = res.url; a.download = res.fileName || f.name; a.target = '_blank'; a.click();
+            }).catch(function (err) { toast(err.message || 'Не удалось получить ссылку на файл'); });
+          } else if (f.stored === 'idb') {
             S.getBlobUrl(f.id).then(function (url) {
               if (!url) { toast('Файл не найден'); return; }
               const a = document.createElement('a');
@@ -1908,16 +2050,23 @@
       };
       const dl = overlay.querySelector('#d-del');
       if (dl) dl.onclick = function () {
-        if (isApiActive()) {
-          window.ArchiveApi.deleteItem(it.id).then(function () {
-            toast('Запись и её файлы удалены'); closeModal(true); syncApiBootstrap();
-          }).catch(function (err) { toast(err.message); });
-          return;
-        }
-        const orphans = D.deleteItem(it.id);
-        S.removeFiles(orphans);
-        toast('Запись и её файлы удалены');
-        closeModal(true);
+        openConfirmModal({
+          title: 'Удалить запись?',
+          text: 'Работа № ' + it.code + ' «' + it.title + '» и все прикреплённые файлы будут удалены безвозвратно.',
+          confirmLabel: 'Удалить',
+          danger: true,
+          onConfirm: function () {
+            if (isApiActive()) {
+              window.ArchiveApi.deleteItem(it.id).then(function () {
+                toast('Запись и её файлы удалены'); syncApiBootstrap();
+              }).catch(function (err) { toast(err.message); });
+              return;
+            }
+            const orphans = D.deleteItem(it.id);
+            S.removeFiles(orphans);
+            toast('Запись и её файлы удалены');
+          }
+        });
       };
       const ms = overlay.querySelector('#m-save');
       if (ms) ms.onclick = function () {
@@ -1987,6 +2136,7 @@
     let media = attachedMedia(base).map(function (m) { return Object.assign({}, m); });
     const sessionNewIds = [];
     const deferredRemoveIds = [];
+    const pendingRawFiles = []; // [{ file, purpose }] for S3 upload when API mode is active
 
     function scheduleRemove(fileId) {
       if (!fileId) return '';
@@ -2109,6 +2259,7 @@
     covPick.onclick = function () { covInp.click(); };
     covInp.onchange = async function () {
       if (!covInp.files[0]) return;
+      if (isApiActive()) pendingRawFiles.push({ file: covInp.files[0], purpose: 'cover' });
       const rec = await S.putFile(covInp.files[0]);
       if (coverImageId) scheduleRemove(coverImageId);
       sessionNewIds.push(rec.id);
@@ -2163,6 +2314,7 @@
           continue;
         }
         try {
+          if (isApiActive()) pendingRawFiles.push({ file: file, purpose: 'media' });
           const rec = await S.putFile(file);
           sessionNewIds.push(rec.id);
           media.push({ id: rec.id, kind: isVideoFile(file) ? 'video' : 'image', name: rec.name });
@@ -2180,6 +2332,7 @@
     async function handleFiles(fileList) {
       for (let i = 0; i < fileList.length; i++) {
         try {
+          if (isApiActive()) pendingRawFiles.push({ file: fileList[i], purpose: 'attachment' });
           const saved = await S.putFile(fileList[i]);
           sessionNewIds.push(saved.id);
           files.push(saved);
@@ -2236,7 +2389,23 @@
       if (isApiActive()) {
         const apiPayload = Object.assign({}, payload, { pdConsentAccepted: Boolean(consentBox && consentBox.checked) });
         const req = existing ? window.ArchiveApi.updateItem(existing.id, apiPayload) : window.ArchiveApi.createItem(apiPayload);
-        req.then(function () {
+        req.then(async function (res) {
+          const targetId = (res && res.id) || (existing && existing.id);
+          if (targetId && pendingRawFiles.length) {
+            toast('Загрузка файлов в хранилище...');
+            for (let i = 0; i < pendingRawFiles.length; i++) {
+              try {
+                await window.ArchiveApi.uploadFileDirect(pendingRawFiles[i].file, pendingRawFiles[i].purpose, targetId);
+              } catch (uErr) {
+                toast('Ошибка загрузки: ' + pendingRawFiles[i].file.name);
+              }
+            }
+          }
+          if (deferredRemoveIds.length) {
+            for (let j = 0; j < deferredRemoveIds.length; j++) {
+              window.ArchiveApi.deleteFile(deferredRemoveIds[j]).catch(function () {});
+            }
+          }
           toast(nextStage === 'published' ? 'Опубликовано в архиве' : (nextStage === 'review' ? 'Отправлено — модератор получил уведомление' : 'Черновик сохранён'));
           closeModal(true);
           syncApiBootstrap();
@@ -2799,7 +2968,24 @@
     document.getElementById('btn-collapse-rail').innerHTML = V.icon('panelLeftClose', 16);
     document.getElementById('btn-expand-rail').innerHTML = V.icon('panelLeftOpen', 16);
     document.getElementById('btn-menu').innerHTML = V.icon('menu', 18);
+    const btnCmdMob = document.getElementById('btn-cmd-mobile');
+    if (btnCmdMob) {
+      btnCmdMob.innerHTML = V.icon('search', 16);
+      btnCmdMob.onclick = function () { openCommandPalette(); };
+    }
     document.getElementById('btn-settings-mobile').innerHTML = V.icon('settings', 16);
+
+    let scrollTopBtn = document.getElementById('btn-scroll-top');
+    if (!scrollTopBtn) {
+      scrollTopBtn = document.createElement('button');
+      scrollTopBtn.type = 'button';
+      scrollTopBtn.id = 'btn-scroll-top';
+      scrollTopBtn.className = 'scroll-top-btn';
+      scrollTopBtn.setAttribute('aria-label', 'Наверх');
+      scrollTopBtn.innerHTML = V.icon('arrowUp', 16);
+      scrollTopBtn.onclick = function () { window.scrollTo({ top: 0, behavior: 'smooth' }); };
+      document.body.appendChild(scrollTopBtn);
+    }
 
     document.getElementById('brand-home').onclick = function (e) { e.preventDefault(); goCatalog('all', 'all', false); };
     document.getElementById('nav-root').onclick = function () { goCatalog('all', 'all', false); };
@@ -2833,12 +3019,28 @@
     window.addEventListener('scroll', function () {
       const tb = document.querySelector('.topbar');
       if (tb) tb.classList.toggle('is-scrolled', window.scrollY > 120);
+      const st = document.getElementById('btn-scroll-top');
+      if (st) st.classList.toggle('show', window.scrollY > 480);
     }, { passive: true });
     document.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
         e.preventDefault();
         if (cmdOverlay && cmdOverlay.classList.contains('open')) closeCommandPalette();
         else openCommandPalette();
+        return;
+      }
+      if (e.key === 'Escape' && cmdOverlay && cmdOverlay.classList.contains('open')) {
+        e.preventDefault();
+        closeCommandPalette();
+        return;
+      }
+      const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+      const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target && e.target.isContentEditable);
+      if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/') {
+        if (!overlay || !overlay.classList.contains('open')) {
+          e.preventDefault();
+          openCommandPalette();
+        }
       }
     });
     document.addEventListener('click', function (e) {
