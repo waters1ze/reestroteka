@@ -1,0 +1,16 @@
+# Local draft concepts (kept off the public repository)
+concepts-overview.html
+concept-1.html
+concept-2.html
+concept-3.html
+shared/
+assets/hero-light.jpg
+assets/hero-dark.jpg
+
+# OS and editor artifacts
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/

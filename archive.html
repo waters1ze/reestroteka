@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light" data-density="standard" data-sidebar="open">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Реестротека</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&family=Lora:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="archive/app.css">
+</head>
+<body>
+  <div class="mobile-top">
+    <button type="button" class="btn-icon" id="btn-menu" aria-label="Меню"></button>
+    <span class="brand-word" style="font-size:20px;" id="mobile-brand">Реестротека<span>.</span></span>
+    <button type="button" class="btn-icon" id="btn-settings-mobile" aria-label="Настройки"></button>
+  </div>
+
+  <div class="rail-backdrop" id="rail-backdrop"></div>
+  <div class="shell">
+    <aside class="rail" id="rail">
+      <div class="brand-row">
+        <a href="#top" class="brand" id="brand-home">
+          <span class="brand-word" id="rail-brand">Реестротека<span>.</span></span>
+        </a>
+        <button type="button" class="btn-icon plain" id="btn-collapse-rail" title="Свернуть панель" aria-label="Свернуть боковую панель"></button>
+      </div>
+
+      <div class="rail-root-nav">
+        <button type="button" class="rail-link active" id="nav-root">
+          <span class="rail-link-l"><span id="ic-all"></span><span>Все записи</span></span>
+          <span class="rail-count" id="cnt-root">0</span>
+        </button>
+        <button type="button" class="rail-link" id="nav-rules">
+          <span class="rail-link-l"><span id="ic-rules"></span><span>Правила подачи</span></span>
+        </button>
+        <button type="button" class="rail-link" id="nav-my" style="display:none;">
+          <span class="rail-link-l"><span id="ic-my"></span><span>Мои работы</span></span>
+          <span class="rail-count" id="cnt-my">0</span>
+        </button>
+        <button type="button" class="rail-link" id="nav-mod" style="display:none;">
+          <span class="rail-link-l"><span id="ic-mod"></span><span>Модерация</span></span>
+          <span class="rail-count alert" id="cnt-mod">0</span>
+        </button>
+        <button type="button" class="rail-link" id="nav-admin" style="display:none;">
+          <span class="rail-link-l"><span id="ic-admin"></span><span>Администрирование</span></span>
+        </button>
+      </div>
+
+      <div class="rail-section-label">Разделы и подгруппы</div>
+      <nav class="tree" id="nav-tree" aria-label="Разделы архива"></nav>
+
+      <div class="rail-footer">
+        <div id="rail-account-slot"></div>
+        <div style="display:grid;grid-template-columns:1fr auto;gap:8px;">
+          <button type="button" class="btn" id="btn-settings-rail">
+            <span id="ic-settings"></span><span>Настройки</span>
+          </button>
+          <button type="button" class="btn-icon" id="btn-theme-quick" aria-label="Сменить тему" style="height:36px;width:36px;"></button>
+        </div>
+      </div>
+    </aside>
+
+    <div class="main" id="top">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="btn-icon" id="btn-expand-rail" title="Показать панель" aria-label="Развернуть боковую панель"></button>
+          <div class="breadcrumbs" id="breadcrumbs"></div>
+        </div>
+        <div class="topbar-actions" id="topbar-actions"></div>
+      </header>
+
+      <main class="content" id="main-content"></main>
+
+      <footer class="footer">
+        <div id="footer-left">Реестротека · Просмотр PDF, DOCX и видео прямо на странице</div>
+        <div style="display:flex;gap:16px;align-items:center;">
+          <button type="button" id="footer-rules-btn">Правила подачи</button>
+          <button type="button" id="footer-auth-btn">Вход для участников и админов</button>
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <script src="archive/storage.js"></script>
+  <script src="archive/data.js"></script>
+  <script src="archive/visuals.js"></script>
+  <script src="archive/viewer.js"></script>
+  <script src="archive/app.js"></script>
+</body>
+</html>

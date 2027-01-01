@@ -1,0 +1,1650 @@
+(function () {
+  const D = window.ArchiveData;
+  const V = window.ArchiveVisuals;
+  const S = window.ArchiveStore;
+
+  const ui = {
+    workspace: 'catalog', // 'catalog' | 'rules' | 'my' | 'moderator' | 'admin'
+    modTab: 'notifs',     // 'notifs' | 'queue' | 'users'
+    notifFilter: 'all',   // 'all' | 'unread' | 'submission' | 'account'
+    adminTab: 'groups',   // 'groups' | 'items' | 'users' | 'settings'
+    group: 'all',
+    subgroup: 'all',
+    text: '',
+    nomination: 'all',
+    year: 'all',
+    stage: 'all',
+    sort: 'newest',
+    page: 1,
+    expanded: { engineering: true, it: true }
+  };
+
+  function closeMobileRail() {
+    document.getElementById('rail').classList.remove('open');
+    const bd = document.getElementById('rail-backdrop');
+    if (bd) bd.classList.remove('open');
+  }
+
+  function downloadCsv(list, filename) {
+    const blob = D.exportCsvBlob(list);
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast('Выгружен файл ' + filename);
+  }
+
+  function hydrateImages(scope) {
+    (scope || document).querySelectorAll('img[data-idb-img]').forEach(function (img) {
+      const id = img.getAttribute('data-idb-img');
+      if (!id) return;
+      S.getBlobUrl(id).then(function (url) {
+        if (url && img.getAttribute('data-idb-img') === id) {
+          img.src = url;
+        }
+      }).catch(function () {});
+    });
+  }
+
+  function coverHtml(it) {
+    if (it && it.coverImageId) {
+      return '<img class="cover-photo-img" data-idb-img="' + D.escapeHtml(it.coverImageId) + '" alt="' + D.escapeHtml(it.title) + '">';
+    }
+    return V.plate(it.group, it.code);
+  }
+
+  let overlay = null;
+  let toastEl = null;
+  let toastTimer = null;
+
+  function applyRootAttrs() {
+    const p = D.getPrefs();
+    document.documentElement.setAttribute('data-theme', p.theme === 'dark' ? 'dark' : 'light');
+    document.documentElement.setAttribute('data-density', p.density === 'compact' ? 'compact' : 'standard');
+    document.documentElement.setAttribute('data-sidebar', p.sidebarCollapsed ? 'collapsed' : 'open');
+  }
+
+  function ensureOverlays() {
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.className = 'overlay';
+      overlay.setAttribute('role', 'dialog');
+      overlay.setAttribute('aria-modal', 'true');
+      overlay.addEventListener('click', function (e) { if (e.target === overlay) closeModal(); });
+      document.body.appendChild(overlay);
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && overlay.classList.contains('open')) closeModal();
+      });
+    }
+    if (!toastEl) {
+      toastEl = document.createElement('div');
+      toastEl.className = 'toast';
+      toastEl.setAttribute('role', 'status');
+      document.body.appendChild(toastEl);
+    }
+  }
+
+  function toast(msg) {
+    ensureOverlays();
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2600);
+  }
+
+  function openModal(html, sizeClass) {
+    ensureOverlays();
+    overlay.innerHTML = '<div class="dialog' + (sizeClass ? ' ' + sizeClass : '') + '">' + html + '</div>';
+    overlay.classList.add('open');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeModal() {
+    if (!overlay) return;
+    overlay.classList.remove('open');
+    overlay.innerHTML = '';
+    document.body.style.overflow = '';
+    if (location.hash.indexOf('#item=') === 0 && window.history && history.replaceState) {
+      history.replaceState(null, '', location.pathname + location.search);
+    }
+  }
+
+  function statusHtml(stageId) {
+    const s = D.getStage(stageId);
+    return '<span class="status tone-' + s.tone + '"><span class="status-dot"></span>' + D.escapeHtml(s.label) + '</span>';
+  }
+
+  function mediaHintsHtml(it) {
+    const bits = [];
+    const atts = it.attachments || [];
+    if (atts.some(function (a) { return a.ext === 'pdf'; })) bits.push('PDF');
+    if (atts.some(function (a) { return a.ext === 'docx'; })) bits.push('DOCX');
+    if (atts.some(function (a) { return a.ext === 'pptx'; })) bits.push('PPTX');
+    if (it.videoUrl) bits.push('Видео');
+    if (!bits.length) return '';
+    return '<span class="media-hints">' + bits.join(' · ') + '</span>';
+  }
+
+  function goCatalog(groupId, subId, scrollToCat) {
+    ui.workspace = 'catalog';
+    ui.group = groupId || 'all';
+    ui.subgroup = subId || 'all';
+    ui.page = 1;
+    if (ui.group !== 'all') ui.expanded[ui.group] = true;
+    closeMobileRail();
+    render();
+    if (scrollToCat) {
+      const el = document.getElementById('catalog');
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  function goWorkspace(ws, tab) {
+    if (ws === 'moderator' && !D.isModerator()) { openAuth('login'); return; }
+    if (ws === 'admin' && !D.isAdmin()) { openAuth('login'); return; }
+    if (ws === 'my' && !D.getCurrentUser()) { openAuth('login'); return; }
+    ui.workspace = ws;
+    if (ws === 'moderator' && tab) ui.modTab = tab;
+    if (ws === 'admin' && tab) ui.adminTab = tab;
+    closeMobileRail();
+    render();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function renderChrome() {
+    const settings = D.getSettings();
+    const user = D.getCurrentUser();
+    const prefs = D.getPrefs();
+    const brandText = D.escapeHtml(settings.siteTitle || 'Архив') + '<span>.</span>';
+    const logoHtml = settings.logoImageId
+      ? '<img class="brand-logo-img" data-idb-img="' + D.escapeHtml(settings.logoImageId) + '" alt="' + D.escapeHtml(settings.siteTitle || 'Архив') + '">'
+      : brandText;
+
+    document.title = settings.siteTitle || 'Архив';
+    document.getElementById('rail-brand').innerHTML = logoHtml;
+    document.getElementById('mobile-brand').innerHTML = logoHtml;
+    hydrateImages(document.getElementById('rail-brand'));
+    hydrateImages(document.getElementById('mobile-brand'));
+    document.getElementById('footer-left').textContent = (settings.siteTitle || 'Архив') + ' · Просмотр PDF, DOCX и видео прямо на странице';
+
+    // Sidebar primary nav
+    document.getElementById('nav-root').classList.toggle('active', ui.workspace === 'catalog' && ui.group === 'all');
+    document.getElementById('cnt-root').textContent = D.countGroup('all');
+    const navRules = document.getElementById('nav-rules');
+    if (navRules) navRules.classList.toggle('active', ui.workspace === 'rules');
+
+    const navMy = document.getElementById('nav-my');
+    navMy.style.display = user ? 'flex' : 'none';
+    navMy.classList.toggle('active', ui.workspace === 'my');
+    if (user) {
+      document.getElementById('cnt-my').textContent = D.getItems().filter(function (x) { return x.ownerId === user.id; }).length;
+    }
+
+    const navMod = document.getElementById('nav-mod');
+    navMod.style.display = D.isModerator() ? 'flex' : 'none';
+    navMod.classList.toggle('active', ui.workspace === 'moderator');
+    const modAlert = D.unreadCount() + D.pendingItemsCount();
+    document.getElementById('cnt-mod').textContent = D.unreadCount() > 0 ? D.unreadCount() : (D.pendingItemsCount() || '');
+
+    const navAdmin = document.getElementById('nav-admin');
+    navAdmin.style.display = D.isAdmin() ? 'flex' : 'none';
+    navAdmin.classList.toggle('active', ui.workspace === 'admin');
+
+    // Tree
+    const treeEl = document.getElementById('nav-tree');
+    treeEl.innerHTML = D.getGroups().map(function (g) {
+      const exp = Boolean(ui.expanded[g.id]);
+      const gActive = ui.workspace === 'catalog' && ui.group === g.id && ui.subgroup === 'all';
+      return (
+        '<div class="tree-group' + (exp ? ' expanded' : '') + '">' +
+          '<div class="tree-group-row">' +
+            '<button type="button" class="tree-caret" data-toggle="' + g.id + '" aria-label="Раскрыть">' +
+              V.icon(exp ? 'chevronDown' : 'chevronRight', 13) +
+            '</button>' +
+            '<button type="button" class="tree-group-btn' + (gActive ? ' active' : '') + '" data-group="' + g.id + '">' +
+              '<span class="tree-group-label">' + V.icon(g.icon || 'folder', 14) + '<span>' + D.escapeHtml(g.short) + '</span></span>' +
+              '<span class="rail-count">' + D.countGroup(g.id) + '</span>' +
+            '</button>' +
+          '</div>' +
+          '<div class="tree-subs">' +
+            (g.subgroups || []).map(function (sg) {
+              const sActive = ui.workspace === 'catalog' && ui.group === g.id && ui.subgroup === sg.id;
+              return (
+                '<button type="button" class="tree-sub-btn' + (sActive ? ' active' : '') + '" data-group="' + g.id + '" data-sub="' + sg.id + '">' +
+                  '<span>' + D.escapeHtml(sg.name) + '</span>' +
+                  '<span class="rail-count">' + D.countSubgroup(g.id, sg.id) + '</span>' +
+                '</button>'
+              );
+            }).join('') +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+
+    treeEl.querySelectorAll('[data-toggle]').forEach(function (btn) {
+      btn.onclick = function () {
+        const id = btn.getAttribute('data-toggle');
+        ui.expanded[id] = !ui.expanded[id];
+        renderChrome();
+      };
+    });
+    treeEl.querySelectorAll('[data-group]').forEach(function (btn) {
+      btn.onclick = function () {
+        goCatalog(btn.getAttribute('data-group'), btn.getAttribute('data-sub') || 'all', true);
+      };
+    });
+
+    // Rail account slot
+    const slot = document.getElementById('rail-account-slot');
+    if (user) {
+      slot.innerHTML =
+        '<div class="rail-user-card">' +
+          '<div style="min-width:0;">' +
+            '<div class="rail-user-name">' + D.escapeHtml(user.name) + '</div>' +
+            '<div class="rail-user-role">' + D.escapeHtml(D.ROLE_LABELS[user.role] || user.role) + '</div>' +
+          '</div>' +
+          '<button type="button" class="btn-icon plain" id="btn-logout-rail" title="Выйти" aria-label="Выйти">' + V.icon('logOut', 14) + '</button>' +
+        '</div>';
+      slot.querySelector('#btn-logout-rail').addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        ui.workspace = 'catalog';
+        D.logout();
+        toast('Вы вышли из аккаунта');
+      });
+    } else {
+      slot.innerHTML = '';
+    }
+
+    // Quick theme icon
+    const tb = document.getElementById('btn-theme-quick');
+    tb.innerHTML = V.icon(prefs.theme === 'dark' ? 'sun' : 'moon', 15);
+    tb.setAttribute('title', prefs.theme === 'dark' ? 'Светлая тема' : 'Тёмная тема');
+
+    // Breadcrumbs
+    const bc = document.getElementById('breadcrumbs');
+    if (ui.workspace === 'catalog') {
+      let h = '<button type="button" data-bc="all">' + D.escapeHtml(settings.siteTitle || 'Архив') + '</button>';
+      if (ui.group !== 'all') {
+        const g = D.getGroup(ui.group);
+        h += '<span>/</span>';
+        if (ui.subgroup !== 'all') {
+          h += '<button type="button" data-bc="' + g.id + '">' + D.escapeHtml(g.name) + '</button>';
+          h += '<span>/</span><strong>' + D.escapeHtml(D.getSubgroup(ui.group, ui.subgroup).name) + '</strong>';
+        } else {
+          h += '<strong>' + D.escapeHtml(g.name) + '</strong>';
+        }
+      } else {
+        h += '<span>/</span><strong>Все разделы</strong>';
+      }
+      bc.innerHTML = h;
+      bc.querySelectorAll('[data-bc]').forEach(function (b) {
+        b.onclick = function () { goCatalog(b.getAttribute('data-bc'), 'all', false); };
+      });
+    } else if (ui.workspace === 'rules') {
+      bc.innerHTML = '<button type="button" id="bc-home">' + D.escapeHtml(settings.siteTitle || 'Архив') + '</button><span>/</span><strong>Правила подачи</strong>';
+      bc.querySelector('#bc-home').onclick = function () { goCatalog('all', 'all', false); };
+    } else if (ui.workspace === 'my') {
+      bc.innerHTML = '<button type="button" id="bc-home">' + D.escapeHtml(settings.siteTitle || 'Архив') + '</button><span>/</span><strong>Мои работы</strong>';
+      bc.querySelector('#bc-home').onclick = function () { goCatalog('all', 'all', false); };
+    } else if (ui.workspace === 'moderator') {
+      bc.innerHTML = '<button type="button" id="bc-home">' + D.escapeHtml(settings.siteTitle || 'Архив') + '</button><span>/</span><strong>Кабинет модератора</strong>';
+      bc.querySelector('#bc-home').onclick = function () { goCatalog('all', 'all', false); };
+    } else {
+      bc.innerHTML = '<button type="button" id="bc-home">' + D.escapeHtml(settings.siteTitle || 'Архив') + '</button><span>/</span><strong>Панель администратора</strong>';
+      bc.querySelector('#bc-home').onclick = function () { goCatalog('all', 'all', false); };
+    }
+
+    // Minimal uncluttered topbar actions
+    const topAct = document.getElementById('topbar-actions');
+    const unread = D.unreadCount();
+    let actions = '';
+    if (D.isModerator()) {
+      actions += '<button type="button" class="btn-icon dot-badge" id="top-bell" title="Уведомления" aria-label="Уведомления">' +
+        V.icon('bell', 15) + (unread > 0 ? '<span class="dot-badge-num">' + unread + '</span>' : '') +
+      '</button>';
+    }
+    if (!user) {
+      actions += '<button type="button" class="btn btn-ghost" id="top-login">' + V.icon('logIn', 14) + '<span>Вход</span></button>';
+    }
+    if (settings.allowSubmissions || D.isAdmin()) {
+      actions += '<button type="button" class="btn btn-solid" id="top-add">' + V.icon('plus', 14) + '<span>Подать работу</span></button>';
+    }
+    topAct.innerHTML = actions;
+
+    const topBell = topAct.querySelector('#top-bell');
+    if (topBell) topBell.onclick = function () { goWorkspace('moderator', 'notifs'); };
+    const topLogin = topAct.querySelector('#top-login');
+    if (topLogin) topLogin.onclick = function () { openAuth('login'); };
+    const topAdd = topAct.querySelector('#top-add');
+    if (topAdd) topAdd.onclick = function () {
+      if (!D.getCurrentUser()) { openAuth('login'); toast('Войдите или зарегистрируйтесь, чтобы подать работу'); }
+      else openForm();
+    };
+
+    // Footer auth link
+    const fBtn = document.getElementById('footer-auth-btn');
+    fBtn.textContent = user ? ('Аккаунт: ' + user.name + ' (Выйти)') : 'Вход для участников, модераторов и админов';
+    fBtn.onclick = function () {
+      if (user) { D.logout(); ui.workspace = 'catalog'; toast('Вы вышли из аккаунта'); render(); }
+      else openAuth('login');
+    };
+  }
+
+  /* ================= CATALOG WORKSPACE ================= */
+  function renderCatalogWorkspace(root) {
+    const settings = D.getSettings();
+    const prefs = D.getPrefs();
+    const groups = D.getGroups();
+    const showHero = ui.group === 'all' && ui.subgroup === 'all' && !ui.text && ui.page === 1;
+    const featured = D.visibleItems().find(function (x) { return x.featured; }) || D.visibleItems()[0];
+    const fullList = D.filterItems(ui);
+    const pageSize = Number(prefs.pageSize) || 10;
+    const totalPages = Math.max(1, Math.ceil(fullList.length / pageSize));
+    if (ui.page > totalPages) ui.page = totalPages;
+    const startIdx = (ui.page - 1) * pageSize;
+    const list = fullList.slice(startIdx, startIdx + pageSize);
+
+    const heroImgTag = settings.heroImageId
+      ? '<img data-idb-img="' + D.escapeHtml(settings.heroImageId) + '" alt="Обложка архива">'
+      : '<img src="assets/hero-campus.jpg" alt="Спокойный архитектурный пейзаж у воды">';
+
+    const heroHtml = showHero
+      ? '<section class="hero">' +
+          '<div>' +
+            '<div class="hero-eyebrow">' + D.escapeHtml(settings.eyebrow) + '</div>' +
+            '<h1>' + D.escapeHtml(settings.heroTitle) + '</h1>' +
+            '<p class="hero-lead">' + D.escapeHtml(settings.heroLead) + '</p>' +
+            '<div class="hero-btns">' +
+              '<button type="button" class="btn btn-solid" id="hero-scroll">Перейти к каталогу</button>' +
+              (settings.allowSubmissions ? '<button type="button" class="btn" id="hero-submit">Подать работу</button>' : '') +
+            '</div>' +
+          '</div>' +
+          '<div class="hero-media-wrap">' +
+            '<div class="hero-plate">' + heroImgTag + '</div>' +
+            '<div class="hero-plate-cap"><span>' + D.escapeHtml((settings.siteTitle || 'АРХИВ').toUpperCase()) + ' · ФОНД МАТЕРИАЛОВ</span><span>2024—2027</span></div>' +
+          '</div>' +
+        '</section>'
+      : '';
+
+    const rubricatorHtml =
+      '<section>' +
+        '<div class="rubricator-head">' +
+          '<span class="section-kicker">Рубрикатор по группам и подгруппам</span>' +
+          '<span class="mono" style="font-size:11px;color:var(--ink-3);">01—' + String(groups.length).padStart(2, '0') + '</span>' +
+        '</div>' +
+        '<div class="rubricator" style="--rub-cols:' + Math.min(groups.length, 5) + ';">' +
+          groups.map(function (g) {
+            return (
+              '<div class="rub-col">' +
+                '<button type="button" class="rub-col-head" data-rub-g="' + g.id + '">' +
+                  '<span class="rub-num">' + g.num + ' · ' + D.countGroup(g.id) + '</span>' +
+                  '<span class="rub-col-title">' + D.escapeHtml(g.name) + '</span>' +
+                '</button>' +
+                '<div class="rub-sub-list">' +
+                  (g.subgroups || []).map(function (sg) {
+                    const active = ui.group === g.id && ui.subgroup === sg.id;
+                    return (
+                      '<button type="button" class="rub-sub-link' + (active ? ' active' : '') + '" data-rub-g="' + g.id + '" data-rub-s="' + sg.id + '">' +
+                        '<span>' + D.escapeHtml(sg.name) + '</span>' +
+                        '<span class="rub-sub-cnt">' + D.countSubgroup(g.id, sg.id) + '</span>' +
+                      '</button>'
+                    );
+                  }).join('') +
+                '</div>' +
+              '</div>'
+            );
+          }).join('') +
+        '</div>' +
+      '</section>';
+
+    const spotlightHtml = (showHero && featured)
+      ? '<section>' +
+          '<div class="rubricator-head"><span class="section-kicker">Избранная работа</span></div>' +
+          '<article class="spotlight" id="spotlight-card" tabindex="0">' +
+            '<div class="spotlight-media">' + coverHtml(featured) + '</div>' +
+            '<div class="spotlight-body">' +
+              '<div class="spotlight-meta">' + D.escapeHtml(D.getGroup(featured.group).short) + ' / ' + D.escapeHtml(D.getSubgroup(featured.group, featured.subgroup).name) + '</div>' +
+              '<h2>' + D.escapeHtml(featured.title) + '</h2>' +
+              '<p>' + D.escapeHtml(featured.summary) + '</p>' +
+              '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px;">' +
+                statusHtml(featured.stage) +
+                '<span style="font-size:13px;color:var(--ink-2);">' + D.escapeHtml(featured.author) + '</span>' +
+                mediaHintsHtml(featured) +
+              '</div>' +
+            '</div>' +
+          '</article>' +
+        '</section>'
+      : '';
+
+    let heading = 'Все записи';
+    if (ui.subgroup !== 'all') heading = D.getSubgroup(ui.group, ui.subgroup).name;
+    else if (ui.group !== 'all') heading = D.getGroup(ui.group).name;
+
+    const bodyHtml = !list.length
+      ? '<div class="empty-box"><strong style="color:var(--ink);">По заданным условиям записей нет</strong><div style="margin-top:6px;">Сбросьте фильтры или выберите другой раздел.</div></div>'
+      : (prefs.view === 'table'
+          ? '<div class="registry">' +
+              '<div class="reg-row head"><div>Индекс</div><div>Название и формат</div><div class="hide-sm">Автор</div><div class="hide-sm">Раздел и подгруппа</div><div>Статус</div></div>' +
+              list.map(function (it) {
+                const g = D.getGroup(it.group);
+                const sg = D.getSubgroup(it.group, it.subgroup);
+                return (
+                  '<div class="reg-row" data-open="' + D.escapeHtml(it.id) + '" tabindex="0">' +
+                    '<div class="reg-code">' + D.escapeHtml(it.code) + '</div>' +
+                    '<div><div class="reg-title">' + D.escapeHtml(it.title) + mediaHintsHtml(it) + '</div><div class="reg-sub">' + D.escapeHtml(it.nomination) + '</div></div>' +
+                    '<div class="hide-sm" style="font-size:13px;">' + D.escapeHtml(it.author) + '<div class="reg-sub">' + D.escapeHtml(it.unit || '') + '</div></div>' +
+                    '<div class="hide-sm reg-path"><strong>' + D.escapeHtml(g.short) + '</strong>' + D.escapeHtml(sg.name) + '</div>' +
+                    '<div>' + statusHtml(it.stage) + '</div>' +
+                  '</div>'
+                );
+              }).join('') +
+            '</div>'
+          : '<div class="cards-grid">' + list.map(function (it) {
+              const g = D.getGroup(it.group);
+              const sg = D.getSubgroup(it.group, it.subgroup);
+              return (
+                '<article class="m-card" data-open="' + D.escapeHtml(it.id) + '" tabindex="0">' +
+                  '<div class="m-card-plate">' + coverHtml(it) + '</div>' +
+                  '<div class="m-card-body">' +
+                    '<div class="m-card-top"><span class="m-card-cat">' + D.escapeHtml(g.num + ' · ' + sg.name) + '</span>' + statusHtml(it.stage) + '</div>' +
+                    '<h3 class="m-card-title">' + D.escapeHtml(it.title) + '</h3>' +
+                    '<p class="m-card-desc">' + D.escapeHtml(it.summary) + '</p>' +
+                    '<div class="m-card-foot"><span>' + D.escapeHtml(it.author) + '</span><span class="mono">' + D.escapeHtml(it.year) + '</span></div>' +
+                  '</div>' +
+                '</article>'
+              );
+            }).join('') + '</div>');
+
+    root.innerHTML =
+      heroHtml + rubricatorHtml + spotlightHtml +
+      '<section id="catalog">' +
+        '<div class="catalog-head">' +
+          '<div><h2>' + D.escapeHtml(heading) + '</h2><div class="catalog-sub">' + D.plural(fullList.length, 'запись', 'записи', 'записей') + (totalPages > 1 ? ' · стр. ' + ui.page + ' из ' + totalPages : '') + '</div></div>' +
+          '<div class="view-switch">' +
+            '<button type="button" class="view-opt' + (prefs.view === 'table' ? ' active' : '') + '" id="view-table">' + V.icon('list', 13) + '<span>Реестр</span></button>' +
+            '<button type="button" class="view-opt' + (prefs.view === 'grid' ? ' active' : '') + '" id="view-grid">' + V.icon('grid', 13) + '<span>Карточки</span></button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="filters-bar">' +
+          '<div class="search-field">' + V.icon('search', 14) + '<input id="f-search" class="field" type="search" placeholder="Поиск по каталогу..." value="' + D.escapeHtml(ui.text) + '"></div>' +
+          '<select id="f-nom" class="select"><option value="all">Все форматы</option>' + D.NOMINATIONS.map(function (n) { return '<option value="' + D.escapeHtml(n) + '"' + (ui.nomination === n ? ' selected' : '') + '>' + D.escapeHtml(n) + '</option>'; }).join('') + '</select>' +
+          '<select id="f-year" class="select"><option value="all">Все годы</option>' + D.getYears().map(function (y) { return '<option value="' + y + '"' + (ui.year === y ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select>' +
+          '<select id="f-stage" class="select"><option value="all">Все статусы</option>' + D.STAGES.map(function (s) { return '<option value="' + s.id + '"' + (ui.stage === s.id ? ' selected' : '') + '>' + D.escapeHtml(s.label) + '</option>'; }).join('') + '</select>' +
+          '<select id="f-sort" class="select"><option value="newest"' + (ui.sort === 'newest' ? ' selected' : '') + '>Сначала новые</option><option value="oldest"' + (ui.sort === 'oldest' ? ' selected' : '') + '>Сначала старые</option><option value="title"' + (ui.sort === 'title' ? ' selected' : '') + '>По алфавиту</option><option value="code"' + (ui.sort === 'code' ? ' selected' : '') + '>По индексу</option></select>' +
+          '<button type="button" class="btn" id="f-reset">Сбросить</button>' +
+        '</div>' +
+        '<div style="margin-top:6px;">' + bodyHtml + '</div>' +
+        (totalPages > 1
+          ? '<div class="pagination">' +
+              '<span>Показано ' + (startIdx + 1) + '–' + Math.min(startIdx + pageSize, fullList.length) + ' из ' + fullList.length + '</span>' +
+              '<div class="page-btns">' +
+                '<button type="button" class="page-btn" data-pg="' + (ui.page - 1) + '"' + (ui.page <= 1 ? ' disabled' : '') + '>←</button>' +
+                Array.from({ length: totalPages }, function (_, idx) {
+                  const n = idx + 1;
+                  return '<button type="button" class="page-btn' + (n === ui.page ? ' active' : '') + '" data-pg="' + n + '">' + n + '</button>';
+                }).join('') +
+                '<button type="button" class="page-btn" data-pg="' + (ui.page + 1) + '"' + (ui.page >= totalPages ? ' disabled' : '') + '>→</button>' +
+              '</div>' +
+            '</div>'
+          : '') +
+      '</section>';
+
+    hydrateImages(root);
+
+    const hs = root.querySelector('#hero-scroll');
+    if (hs) hs.onclick = function () { root.querySelector('#catalog').scrollIntoView({ behavior: 'smooth' }); };
+    const hb = root.querySelector('#hero-submit');
+    if (hb) hb.onclick = function () {
+      if (!D.getCurrentUser()) { openAuth('login'); toast('Войдите или зарегистрируйтесь для подачи работы'); }
+      else openForm();
+    };
+    const spot = root.querySelector('#spotlight-card');
+    if (spot && featured) spot.onclick = function () { openDossier(featured.id); };
+
+    root.querySelectorAll('[data-rub-g]').forEach(function (b) {
+      b.onclick = function () { goCatalog(b.getAttribute('data-rub-g'), b.getAttribute('data-rub-s') || 'all', true); };
+    });
+    root.querySelectorAll('[data-pg]').forEach(function (b) {
+      b.onclick = function () {
+        const next = Number(b.getAttribute('data-pg'));
+        if (next >= 1 && next <= totalPages) {
+          ui.page = next;
+          render();
+          document.getElementById('catalog').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      };
+    });
+    root.querySelector('#view-table').onclick = function () { D.setPref('view', 'table'); };
+    root.querySelector('#view-grid').onclick = function () { D.setPref('view', 'grid'); };
+    root.querySelector('#f-search').oninput = function (e) { ui.text = e.target.value; ui.page = 1; renderCatalogListOnly(); };
+    root.querySelector('#f-nom').onchange = function (e) { ui.nomination = e.target.value; ui.page = 1; render(); };
+    root.querySelector('#f-year').onchange = function (e) { ui.year = e.target.value; ui.page = 1; render(); };
+    root.querySelector('#f-stage').onchange = function (e) { ui.stage = e.target.value; ui.page = 1; render(); };
+    root.querySelector('#f-sort').onchange = function (e) { ui.sort = e.target.value; ui.page = 1; render(); };
+    root.querySelector('#f-reset').onclick = function () {
+      ui.text = ''; ui.group = 'all'; ui.subgroup = 'all'; ui.nomination = 'all'; ui.year = 'all'; ui.stage = 'all'; ui.sort = 'newest'; ui.page = 1;
+      render();
+    };
+    root.querySelectorAll('[data-open]').forEach(function (el) {
+      el.onclick = function () { openDossier(el.getAttribute('data-open')); };
+      el.onkeydown = function (e) { if (e.key === 'Enter') openDossier(el.getAttribute('data-open')); };
+    });
+  }
+
+  function renderCatalogListOnly() {
+    const val = ui.text;
+    render();
+    const inp = document.getElementById('f-search');
+    if (inp) { inp.focus(); inp.setSelectionRange(val.length, val.length); }
+  }
+
+  /* ================= PARTICIPANT CABINET ================= */
+  function renderMyWorkspace(root) {
+    const user = D.getCurrentUser();
+    if (!user) { goCatalog('all', 'all', false); return; }
+    const mine = D.getItems().filter(function (x) { return x.ownerId === user.id; });
+    const notice = !user.approved
+      ? '<div class="note-box">Ваш аккаунт ожидает подтверждения модератором. Вы уже можете готовить черновики и загружать файлы — после утверждения работы появятся в общем каталоге.</div>'
+      : '';
+
+    root.innerHTML =
+      '<div class="catalog-head">' +
+        '<div><h2>Мои работы</h2><div class="catalog-sub">' + D.escapeHtml(user.name) + (user.unit ? ' · ' + D.escapeHtml(user.unit) : '') + '</div></div>' +
+        '<button type="button" class="btn btn-solid" id="my-add">' + V.icon('plus', 14) + '<span>Подать новую работу</span></button>' +
+      '</div>' +
+      notice +
+      (mine.length
+        ? '<div class="registry">' +
+            '<div class="reg-row head"><div>Индекс</div><div>Название</div><div class="hide-sm">Обновлено</div><div class="hide-sm">Раздел</div><div>Статус</div></div>' +
+            mine.map(function (it) {
+              return (
+                '<div class="reg-row" data-open="' + D.escapeHtml(it.id) + '">' +
+                  '<div class="reg-code">' + D.escapeHtml(it.code) + '</div>' +
+                  '<div><div class="reg-title">' + D.escapeHtml(it.title) + mediaHintsHtml(it) + '</div><div class="reg-sub">' + D.escapeHtml(it.nomination) + '</div></div>' +
+                  '<div class="hide-sm mono" style="font-size:12px;color:var(--ink-3);">' + D.escapeHtml(it.updatedAt) + '</div>' +
+                  '<div class="hide-sm reg-path"><strong>' + D.escapeHtml(D.getGroup(it.group).short) + '</strong>' + D.escapeHtml(D.getSubgroup(it.group, it.subgroup).name) + '</div>' +
+                  '<div>' + statusHtml(it.stage) + '</div>' +
+                '</div>'
+              );
+            }).join('') +
+          '</div>'
+        : '<div class="empty-box">У вас пока нет загруженных работ. Нажмите «Подать новую работу», чтобы прикрепить PDF, DOCX или видео.</div>');
+
+    root.querySelector('#my-add').onclick = function () { openForm(); };
+    root.querySelectorAll('[data-open]').forEach(function (el) {
+      el.onclick = function () { openDossier(el.getAttribute('data-open')); };
+    });
+  }
+
+  /* ================= MODERATOR WORKSPACE ================= */
+  function renderModeratorWorkspace(root) {
+    const unread = D.unreadCount();
+    const queue = D.getItems().filter(function (x) { return x.stage === 'review' || x.stage === 'revision'; });
+    const pendingUsers = D.getUsers().filter(function (u) { return !u.approved; });
+    const pubCount = D.getItems().filter(function (x) { return ['published', 'featured', 'laureate'].indexOf(x.stage) !== -1; }).length;
+
+    let tabBody = '';
+    if (ui.modTab === 'notifs') {
+      const notifs = D.getNotifications().filter(function (n) {
+        if (ui.notifFilter === 'unread') return !n.read;
+        if (ui.notifFilter === 'submission') return n.type === 'submission' || n.type === 'revision';
+        if (ui.notifFilter === 'account') return n.type === 'account';
+        return true;
+      });
+      tabBody =
+        '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;align-items:center;">' +
+          '<div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+            [['all', 'Все'], ['unread', 'Непрочитанные'], ['submission', 'Заявки'], ['account', 'Аккаунты']].map(function (t) {
+              return '<button type="button" class="btn sm' + (ui.notifFilter === t[0] ? ' btn-solid' : '') + '" data-nf="' + t[0] + '">' + t[1] + '</button>';
+            }).join('') +
+          '</div>' +
+          '<button type="button" class="btn sm" id="nf-read-all">Отметить всё прочитанным</button>' +
+        '</div>' +
+        '<div style="display:flex;flex-direction:column;gap:10px;">' +
+          (notifs.length
+            ? notifs.map(function (n) {
+                return (
+                  '<div class="notif-item' + (n.read ? '' : ' unread') + '">' +
+                    '<div style="min-width:0;">' +
+                      '<div style="font-weight:600;font-size:14px;">' + D.escapeHtml(n.title) + '</div>' +
+                      '<div style="font-size:13px;color:var(--ink-2);margin-top:3px;">' + D.escapeHtml(n.body) + '</div>' +
+                      '<div class="mono" style="font-size:11px;color:var(--ink-3);margin-top:6px;">' + D.escapeHtml(n.createdAt) + '</div>' +
+                    '</div>' +
+                    '<div style="display:flex;gap:6px;flex-shrink:0;">' +
+                      (n.itemId ? '<button type="button" class="btn sm btn-solid" data-n-item="' + n.itemId + '" data-nid="' + n.id + '">Открыть</button>' : '') +
+                      (n.userId ? '<button type="button" class="btn sm btn-solid" data-n-user="' + n.userId + '" data-nid="' + n.id + '">К участникам</button>' : '') +
+                      (!n.read ? '<button type="button" class="btn sm" data-n-read="' + n.id + '">Прочитано</button>' : '') +
+                    '</div>' +
+                  '</div>'
+                );
+              }).join('')
+            : '<div class="empty-box">Уведомлений в этом разделе нет.</div>') +
+        '</div>';
+    } else if (ui.modTab === 'queue') {
+      tabBody = queue.length
+        ? '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Индекс</th><th>Работа</th><th>Автор</th><th>Статус</th><th>Действия</th></tr></thead><tbody>' +
+            queue.map(function (it) {
+              return (
+                '<tr>' +
+                  '<td class="mono">' + D.escapeHtml(it.code) + '</td>' +
+                  '<td><strong>' + D.escapeHtml(it.title) + '</strong><div style="font-size:12px;color:var(--ink-3);">' + D.escapeHtml(D.getGroup(it.group).short) + ' / ' + D.escapeHtml(D.getSubgroup(it.group, it.subgroup).name) + '</div></td>' +
+                  '<td>' + D.escapeHtml(it.author) + '</td>' +
+                  '<td>' + statusHtml(it.stage) + '</td>' +
+                  '<td><div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                    '<button type="button" class="btn sm" data-open="' + it.id + '">Просмотр</button>' +
+                    '<button type="button" class="btn sm btn-solid" data-approve="' + it.id + '">Утвердить</button>' +
+                    '<button type="button" class="btn sm" data-revise="' + it.id + '">На доработку</button>' +
+                  '</div></td>' +
+                '</tr>'
+              );
+            }).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty-box">Очередь проверки пуста — все работы рассмотрены.</div>';
+    } else {
+      tabBody = pendingUsers.length
+        ? '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>ФИО</th><th>Логин</th><th>Подразделение</th><th>Дата</th><th>Действие</th></tr></thead><tbody>' +
+            pendingUsers.map(function (u) {
+              return (
+                '<tr>' +
+                  '<td><strong>' + D.escapeHtml(u.name) + '</strong><div style="font-size:12px;color:var(--ink-3);">' + D.escapeHtml(u.email || '') + '</div></td>' +
+                  '<td class="mono">' + D.escapeHtml(u.login) + '</td>' +
+                  '<td>' + D.escapeHtml(u.unit || '—') + '</td>' +
+                  '<td class="mono">' + D.escapeHtml(u.createdAt) + '</td>' +
+                  '<td><button type="button" class="btn sm btn-solid" data-u-approve="' + u.id + '">Утвердить участника</button></td>' +
+                '</tr>'
+              );
+            }).join('') +
+          '</tbody></table></div>'
+        : '<div class="empty-box">Все зарегистрированные участники уже подтверждены.</div>';
+    }
+
+    root.innerHTML =
+      '<div class="catalog-head"><div><h2>Кабинет модератора</h2><div class="catalog-sub">Уведомления о новых работах, проверка материалов и подтверждение участников</div></div>' +
+      '<button type="button" class="btn" id="mod-export-csv">' + V.icon('download', 14) + '<span>Экспорт реестра (CSV)</span></button></div>' +
+      '<div class="ws-stats">' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + unread + '</div><div class="ws-stat-label">Непрочитанных уведомлений</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + queue.length + '</div><div class="ws-stat-label">Работ на проверке</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + pendingUsers.length + '</div><div class="ws-stat-label">Ожидают подтверждения</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + pubCount + '</div><div class="ws-stat-label">Опубликовано в архиве</div></div>' +
+      '</div>' +
+      '<div class="tabs-line">' +
+        '<button type="button" class="tab-btn' + (ui.modTab === 'notifs' ? ' active' : '') + '" data-mt="notifs">Уведомления (' + unread + ')</button>' +
+        '<button type="button" class="tab-btn' + (ui.modTab === 'queue' ? ' active' : '') + '" data-mt="queue">Очередь проверки (' + queue.length + ')</button>' +
+        '<button type="button" class="tab-btn' + (ui.modTab === 'users' ? ' active' : '') + '" data-mt="users">Участники на подтверждении (' + pendingUsers.length + ')</button>' +
+      '</div>' +
+      tabBody;
+
+    root.querySelectorAll('[data-mt]').forEach(function (b) { b.onclick = function () { ui.modTab = b.getAttribute('data-mt'); render(); }; });
+    root.querySelectorAll('[data-nf]').forEach(function (b) { b.onclick = function () { ui.notifFilter = b.getAttribute('data-nf'); render(); }; });
+    const ra = root.querySelector('#nf-read-all');
+    if (ra) ra.onclick = function () { D.markAllNotifsRead(); toast('Все уведомления отмечены прочитанными'); };
+    root.querySelectorAll('[data-n-read]').forEach(function (b) { b.onclick = function () { D.markNotifRead(b.getAttribute('data-n-read')); }; });
+    root.querySelectorAll('[data-n-item]').forEach(function (b) {
+      b.onclick = function () { D.markNotifRead(b.getAttribute('data-nid')); openDossier(b.getAttribute('data-n-item')); };
+    });
+    root.querySelectorAll('[data-n-user]').forEach(function (b) {
+      b.onclick = function () { D.markNotifRead(b.getAttribute('data-nid')); ui.modTab = 'users'; render(); };
+    });
+    root.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { openDossier(b.getAttribute('data-open')); }; });
+    root.querySelectorAll('[data-approve]').forEach(function (b) {
+      b.onclick = function () { D.moderateItem(b.getAttribute('data-approve'), 'published', 90, 'Одобрено к публикации модератором.'); toast('Работа утверждена и опубликована'); };
+    });
+    root.querySelectorAll('[data-revise]').forEach(function (b) {
+      b.onclick = function () { D.moderateItem(b.getAttribute('data-revise'), 'revision', '', 'Пожалуйста, уточните материалы и отправьте повторно.'); toast('Возвращено на доработку'); };
+    });
+    root.querySelectorAll('[data-u-approve]').forEach(function (b) {
+      b.onclick = function () { D.updateUser(b.getAttribute('data-u-approve'), { approved: true }); toast('Участник утверждён'); };
+    });
+    const mCsv = root.querySelector('#mod-export-csv');
+    if (mCsv) mCsv.onclick = function () { downloadCsv(D.getItems(), 'archive-registry.csv'); };
+  }
+
+  /* ================= RULES WORKSPACE ================= */
+  function renderRulesWorkspace(root) {
+    const s = D.getSettings();
+    root.innerHTML =
+      '<div class="catalog-head"><div><h2>Правила подачи и контакты</h2><div class="catalog-sub">Краткая инструкция по форматам, просмотру и проверке материалов</div></div>' +
+        '<button type="button" class="btn btn-solid" id="rules-add">' + V.icon('plus', 14) + '<span>Подать работу</span></button>' +
+      '</div>' +
+      '<div class="rules-grid">' +
+        '<div class="rule-col"><span class="rub-num">01</span><h3>Документы и презентации</h3><p>' + D.escapeHtml(s.rulesFormats) + '</p></div>' +
+        '<div class="rule-col"><span class="rub-num">02</span><h3>Видеоматериалы</h3><p>' + D.escapeHtml(s.rulesVideo) + '</p></div>' +
+        '<div class="rule-col"><span class="rub-num">03</span><h3>Порядок проверки</h3><p>' + D.escapeHtml(s.rulesReview) + '</p></div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="block-label">Этапы публикации</div>' +
+        '<div class="rules-steps">' +
+          '<div class="rule-step"><div class="rule-step-num">ШАГ 01</div><strong>Регистрация</strong><span>Участник создаёт аккаунт и ждёт подтверждения модератором (черновики доступны сразу).</span></div>' +
+          '<div class="rule-step"><div class="rule-step-num">ШАГ 02</div><strong>Загрузка</strong><span>Выбор раздела и подгруппы, обложки, PDF/DOCX/PPTX и ссылки на видео.</span></div>' +
+          '<div class="rule-step"><div class="rule-step-num">ШАГ 03</div><strong>Проверка</strong><span>Модератор получает уведомление, просматривает материалы и оставляет оценку.</span></div>' +
+          '<div class="rule-step"><div class="rule-step-num">ШАГ 04</div><strong>Публикация</strong><span>Работа появляется в общем реестре с прямой ссылкой для пересылки.</span></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="note-box"><strong>Контакты редакции:</strong> ' + D.escapeHtml(s.contactEmail || 'archive@example.ru') + '<br>' + D.escapeHtml(s.contactNote || '') + '</div>';
+
+    root.querySelector('#rules-add').onclick = function () {
+      if (!D.getCurrentUser()) { openAuth('login'); toast('Войдите или зарегистрируйтесь для подачи работы'); }
+      else openForm();
+    };
+  }
+
+  /* ================= ADMIN WORKSPACE ================= */
+  function renderAdminWorkspace(root) {
+    const groups = D.getGroups();
+    const items = D.getItems();
+    const users = D.getUsers();
+    const settings = D.getSettings();
+    let body = '';
+
+    if (ui.adminTab === 'groups') {
+      body =
+        '<form id="adm-add-group" style="display:flex;gap:8px;flex-wrap:wrap;padding:16px;border:1px solid var(--border);background:var(--surface);">' +
+          '<input id="ag-name" class="field" style="flex:1 1 220px;" required placeholder="Название новой группы (например, Робототехника)">' +
+          '<input id="ag-short" class="field" style="width:180px;" placeholder="Короткое имя">' +
+          '<button type="submit" class="btn btn-solid">' + V.icon('plus', 14) + '<span>Добавить группу</span></button>' +
+        '</form>' +
+        '<div style="display:flex;flex-direction:column;gap:14px;">' +
+          groups.map(function (g, idx) {
+            return (
+              '<div class="admin-group-card">' +
+                '<div class="admin-group-head">' +
+                  '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+                    '<span class="mono" style="font-size:12px;color:var(--accent);">' + g.num + '</span>' +
+                    '<strong style="font-family:\'Lora\',serif;font-size:18px;">' + D.escapeHtml(g.name) + '</strong>' +
+                    '<span style="font-size:12px;color:var(--ink-3);">(' + D.plural(D.countGroup(g.id), 'запись', 'записи', 'записей') + ')</span>' +
+                  '</div>' +
+                  '<div style="display:flex;gap:6px;">' +
+                    '<button type="button" class="btn-icon" data-g-up="' + g.id + '"' + (idx === 0 ? ' disabled' : '') + ' title="Выше">' + V.icon('arrowUp', 14) + '</button>' +
+                    '<button type="button" class="btn-icon" data-g-dn="' + g.id + '"' + (idx === groups.length - 1 ? ' disabled' : '') + ' title="Ниже">' + V.icon('arrowDown', 14) + '</button>' +
+                    '<button type="button" class="btn sm" data-g-ren="' + g.id + '">Переименовать</button>' +
+                    '<button type="button" class="btn sm btn-danger" data-g-del="' + g.id + '">Удалить</button>' +
+                  '</div>' +
+                '</div>' +
+                '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;">' +
+                  (g.subgroups || []).map(function (sg) {
+                    return (
+                      '<span class="admin-sub-chip">' +
+                        '<span>' + D.escapeHtml(sg.name) + '</span>' +
+                        '<button type="button" class="btn-icon plain" style="width:20px;height:20px;" data-sg-del="' + g.id + '|' + sg.id + '" title="Удалить подгруппу">' + V.icon('x', 12) + '</button>' +
+                      '</span>'
+                    );
+                  }).join('') +
+                '</div>' +
+                '<form class="adm-add-sub" data-sg-form="' + g.id + '" style="display:flex;gap:8px;max-width:460px;">' +
+                  '<input class="field" placeholder="Новая подгруппа..." required>' +
+                  '<button type="submit" class="btn sm">Добавить подгруппу</button>' +
+                '</form>' +
+              '</div>'
+            );
+          }).join('') +
+        '</div>';
+    } else if (ui.adminTab === 'items') {
+      body =
+        '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">' +
+          '<div style="font-size:13px;color:var(--ink-3);">Полный список всех записей, включая черновики и заявки</div>' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="btn" id="adm-export-csv">' + V.icon('download', 14) + '<span>Экспорт в Excel (CSV)</span></button>' +
+            '<button type="button" class="btn btn-solid" id="adm-new-item">' + V.icon('plus', 14) + '<span>Добавить запись вручную</span></button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Индекс</th><th>Название</th><th>Автор</th><th>Раздел</th><th>Статус</th><th>Действия</th></tr></thead><tbody>' +
+          items.map(function (it) {
+            return (
+              '<tr>' +
+                '<td class="mono">' + D.escapeHtml(it.code) + '</td>' +
+                '<td><strong>' + D.escapeHtml(it.title) + '</strong></td>' +
+                '<td>' + D.escapeHtml(it.author) + '</td>' +
+                '<td>' + D.escapeHtml(D.getGroup(it.group).short) + ' / ' + D.escapeHtml(D.getSubgroup(it.group, it.subgroup).name) + '</td>' +
+                '<td>' + statusHtml(it.stage) + '</td>' +
+                '<td><div style="display:flex;gap:6px;">' +
+                  '<button type="button" class="btn sm" data-open="' + it.id + '">Открыть</button>' +
+                  '<button type="button" class="btn sm" data-edit="' + it.id + '">Править</button>' +
+                  '<button type="button" class="btn sm btn-danger" data-del-item="' + it.id + '">Удалить</button>' +
+                '</div></td>' +
+              '</tr>'
+            );
+          }).join('') +
+        '</tbody></table></div>';
+    } else if (ui.adminTab === 'users') {
+      body =
+        '<form id="adm-add-user" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;padding:16px;border:1px solid var(--border);background:var(--surface);">' +
+          '<input id="au-name" class="field" required placeholder="ФИО">' +
+          '<input id="au-login" class="field" required placeholder="Логин">' +
+          '<input id="au-pass" class="field" required placeholder="Пароль">' +
+          '<input id="au-unit" class="field" placeholder="Подразделение">' +
+          '<select id="au-role" class="select"><option value="participant">Участник</option><option value="moderator">Модератор</option><option value="admin">Администратор</option></select>' +
+          '<button type="submit" class="btn btn-solid">' + V.icon('plus', 14) + '<span>Создать</span></button>' +
+        '</form>' +
+        '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Имя</th><th>Логин</th><th>Роль</th><th>Статус</th><th>Действия</th></tr></thead><tbody>' +
+          users.map(function (u) {
+            return (
+              '<tr>' +
+                '<td><strong>' + D.escapeHtml(u.name) + '</strong><div style="font-size:12px;color:var(--ink-3);">' + D.escapeHtml(u.unit || u.email || '') + '</div></td>' +
+                '<td class="mono">' + D.escapeHtml(u.login) + '</td>' +
+                '<td><select class="select" style="height:30px;width:auto;" data-u-role="' + u.id + '"' + (u.id === 'u-admin' ? ' disabled' : '') + '>' +
+                  ['participant', 'moderator', 'admin'].map(function (r) {
+                    return '<option value="' + r + '"' + (u.role === r ? ' selected' : '') + '>' + D.ROLE_LABELS[r] + '</option>';
+                  }).join('') +
+                '</select></td>' +
+                '<td>' + (u.approved ? '<span class="status tone-forest"><span class="status-dot"></span>Подтверждён</span>' : '<span class="status tone-warn"><span class="status-dot"></span>Ожидает</span>') + '</td>' +
+                '<td><div style="display:flex;gap:6px;">' +
+                  '<button type="button" class="btn sm" data-u-toggle="' + u.id + '">' + (u.approved ? 'Снять' : 'Утвердить') + '</button>' +
+                  (u.id !== 'u-admin' ? '<button type="button" class="btn sm btn-danger" data-u-del="' + u.id + '">Удалить</button>' : '') +
+                '</div></td>' +
+              '</tr>'
+            );
+          }).join('') +
+        '</tbody></table></div>';
+    } else {
+      body =
+        '<form id="adm-settings-form" style="display:flex;flex-direction:column;gap:14px;padding:20px;border:1px solid var(--border);background:var(--surface);">' +
+          '<div class="form-grid">' +
+            '<div class="form-field"><label>Название сайта</label><input id="as-title" class="field" value="' + D.escapeHtml(settings.siteTitle) + '"></div>' +
+            '<div class="form-field"><label>Подзаголовок (eyebrow)</label><input id="as-eyebrow" class="field" value="' + D.escapeHtml(settings.eyebrow) + '"></div>' +
+            '<div class="form-field full"><label>Заголовок на главной</label><input id="as-hero-title" class="field" value="' + D.escapeHtml(settings.heroTitle) + '"></div>' +
+            '<div class="form-field full"><label>Описание на главной</label><textarea id="as-hero-lead" class="textarea">' + D.escapeHtml(settings.heroLead) + '</textarea></div>' +
+            '<div class="form-field"><label>Email редакции</label><input id="as-email" class="field" value="' + D.escapeHtml(settings.contactEmail || '') + '"></div>' +
+            '<div class="form-field"><label>Примечание в контактах</label><input id="as-cnote" class="field" value="' + D.escapeHtml(settings.contactNote || '') + '"></div>' +
+            '<div class="form-field"><label>Главное фото на обложке (PNG / JPG / WebP)</label><div style="display:flex;gap:6px;flex-wrap:wrap;"><input type="file" id="as-hero-file" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="as-hero-pick">Загрузить фото</button>' + (settings.heroImageId ? '<button type="button" class="btn sm" id="as-hero-clear">Сбросить</button>' : '') + '</div></div>' +
+            '<div class="form-field"><label>Логотип в боковой панели (PNG / SVG / WebP)</label><div style="display:flex;gap:6px;flex-wrap:wrap;"><input type="file" id="as-logo-file" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="as-logo-pick">Загрузить логотип</button>' + (settings.logoImageId ? '<button type="button" class="btn sm" id="as-logo-clear">Сбросить</button>' : '') + '</div></div>' +
+            '<div class="form-field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="as-sub"' + (settings.allowSubmissions ? ' checked' : '') + '> Разрешить подачу работ участникам</label></div>' +
+            '<div class="form-field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="as-reg"' + (settings.allowRegistration ? ' checked' : '') + '> Разрешить регистрацию новых участников</label></div>' +
+          '</div>' +
+          '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">' +
+            '<button type="submit" class="btn btn-solid">Сохранить настройки</button>' +
+            '<button type="button" class="btn btn-danger" id="adm-reset-demo">' + V.icon('rotateCcw', 14) + '<span>Сбросить демо-базу</span></button>' +
+          '</div>' +
+        '</form>' +
+        '<div>' +
+          '<div class="block-label">Журнал действий</div>' +
+          '<div style="border-top:1px solid var(--border);">' +
+            D.getAudit().slice(0, 20).map(function (l) {
+              return '<div class="audit-row"><span class="mono" style="color:var(--ink-3);font-size:12px;">' + D.escapeHtml(l.time) + '</span><strong>' + D.escapeHtml(l.actor) + '</strong><span>' + D.escapeHtml(l.text) + '</span></div>';
+            }).join('') +
+          '</div>' +
+        '</div>';
+    }
+
+    root.innerHTML =
+      '<div class="catalog-head"><div><h2>Панель администратора</h2><div class="catalog-sub">Управление разделами, записями, аккаунтами модераторов/участников и оформлением</div></div></div>' +
+      '<div class="ws-stats">' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + groups.length + '</div><div class="ws-stat-label">Групп</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + items.length + '</div><div class="ws-stat-label">Всего записей</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + users.length + '</div><div class="ws-stat-label">Аккаунтов</div></div>' +
+        '<div class="ws-stat"><div class="ws-stat-num">' + D.pendingUsersCount() + '</div><div class="ws-stat-label">Участников ожидают</div></div>' +
+      '</div>' +
+      '<div class="tabs-line">' +
+        '<button type="button" class="tab-btn' + (ui.adminTab === 'groups' ? ' active' : '') + '" data-at="groups">Группы и подгруппы</button>' +
+        '<button type="button" class="tab-btn' + (ui.adminTab === 'items' ? ' active' : '') + '" data-at="items">Участники и записи</button>' +
+        '<button type="button" class="tab-btn' + (ui.adminTab === 'users' ? ' active' : '') + '" data-at="users">Аккаунты и роли</button>' +
+        '<button type="button" class="tab-btn' + (ui.adminTab === 'settings' ? ' active' : '') + '" data-at="settings">Настройки и журнал</button>' +
+      '</div>' +
+      body;
+
+    root.querySelectorAll('[data-at]').forEach(function (b) { b.onclick = function () { ui.adminTab = b.getAttribute('data-at'); render(); }; });
+
+    const agForm = root.querySelector('#adm-add-group');
+    if (agForm) agForm.onsubmit = function (e) {
+      e.preventDefault();
+      D.addGroup(root.querySelector('#ag-name').value, root.querySelector('#ag-short').value);
+      toast('Группа добавлена');
+    };
+    root.querySelectorAll('[data-g-up]').forEach(function (b) { b.onclick = function () { D.moveGroup(b.getAttribute('data-g-up'), -1); }; });
+    root.querySelectorAll('[data-g-dn]').forEach(function (b) { b.onclick = function () { D.moveGroup(b.getAttribute('data-g-dn'), 1); }; });
+    root.querySelectorAll('[data-g-ren]').forEach(function (b) {
+      b.onclick = function () {
+        const g = D.getGroup(b.getAttribute('data-g-ren'));
+        const next = prompt('Новое название группы:', g.name);
+        if (next && next.trim()) { D.renameGroup(g.id, next.trim(), next.trim().slice(0, 18)); toast('Группа переименована'); }
+      };
+    });
+    root.querySelectorAll('[data-g-del]').forEach(function (b) {
+      b.onclick = function () {
+        if (!D.deleteGroup(b.getAttribute('data-g-del'))) toast('Нельзя удалить последнюю группу');
+        else toast('Группа удалена');
+      };
+    });
+    root.querySelectorAll('[data-sg-del]').forEach(function (b) {
+      b.onclick = function () {
+        const pair = b.getAttribute('data-sg-del').split('|');
+        if (!D.deleteSubgroup(pair[0], pair[1])) toast('В группе должна оставаться минимум одна подгруппа');
+        else toast('Подгруппа удалена');
+      };
+    });
+    root.querySelectorAll('[data-sg-form]').forEach(function (f) {
+      f.onsubmit = function (e) {
+        e.preventDefault();
+        const inp = f.querySelector('input');
+        if (inp.value.trim()) { D.addSubgroup(f.getAttribute('data-sg-form'), inp.value); toast('Подгруппа добавлена'); }
+      };
+    });
+
+    const newItemBtn = root.querySelector('#adm-new-item');
+    if (newItemBtn) newItemBtn.onclick = function () { openForm(); };
+    const admCsv = root.querySelector('#adm-export-csv');
+    if (admCsv) admCsv.onclick = function () { downloadCsv(items, 'archive-full-registry.csv'); };
+    root.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { openDossier(b.getAttribute('data-open')); }; });
+    root.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { openForm(b.getAttribute('data-edit')); }; });
+    root.querySelectorAll('[data-del-item]').forEach(function (b) {
+      b.onclick = function () { D.deleteItem(b.getAttribute('data-del-item')); toast('Запись удалена'); };
+    });
+
+    const auForm = root.querySelector('#adm-add-user');
+    if (auForm) auForm.onsubmit = function (e) {
+      e.preventDefault();
+      const res = D.createUserByAdmin({
+        name: root.querySelector('#au-name').value,
+        login: root.querySelector('#au-login').value,
+        pass: root.querySelector('#au-pass').value,
+        unit: root.querySelector('#au-unit').value,
+        role: root.querySelector('#au-role').value
+      });
+      if (!res.ok) toast(res.error);
+      else toast('Аккаунт создан');
+    };
+    root.querySelectorAll('[data-u-role]').forEach(function (sel) {
+      sel.onchange = function () { D.updateUser(sel.getAttribute('data-u-role'), { role: sel.value }); toast('Роль обновлена'); };
+    });
+    root.querySelectorAll('[data-u-toggle]').forEach(function (b) {
+      b.onclick = function () {
+        const u = D.getUsers().find(function (x) { return x.id === b.getAttribute('data-u-toggle'); });
+        if (u) { D.updateUser(u.id, { approved: !u.approved }); toast(u.approved ? 'Подтверждение снято' : 'Участник утверждён'); }
+      };
+    });
+    root.querySelectorAll('[data-u-del]').forEach(function (b) {
+      b.onclick = function () { D.deleteUser(b.getAttribute('data-u-del')); toast('Аккаунт удалён'); };
+    });
+
+    const sf = root.querySelector('#adm-settings-form');
+    if (sf) sf.onsubmit = function (e) {
+      e.preventDefault();
+      D.updateSettings({
+        siteTitle: root.querySelector('#as-title').value.trim() || 'Архив',
+        eyebrow: root.querySelector('#as-eyebrow').value.trim(),
+        heroTitle: root.querySelector('#as-hero-title').value.trim(),
+        heroLead: root.querySelector('#as-hero-lead').value.trim(),
+        contactEmail: root.querySelector('#as-email').value.trim(),
+        contactNote: root.querySelector('#as-cnote').value.trim(),
+        allowSubmissions: root.querySelector('#as-sub').checked,
+        allowRegistration: root.querySelector('#as-reg').checked
+      });
+      toast('Настройки сайта сохранены');
+    };
+    const hp = root.querySelector('#as-hero-pick');
+    const hf = root.querySelector('#as-hero-file');
+    if (hp && hf) {
+      hp.onclick = function () { hf.click(); };
+      hf.onchange = async function () {
+        if (!hf.files[0]) return;
+        const rec = await S.putFile(hf.files[0]);
+        D.updateSettings({ heroImageId: rec.id });
+        toast('Главное фото обновлено');
+      };
+    }
+    const hc = root.querySelector('#as-hero-clear');
+    if (hc) hc.onclick = function () { D.updateSettings({ heroImageId: '' }); toast('Возвращено стандартное фото'); };
+    const lp = root.querySelector('#as-logo-pick');
+    const lf = root.querySelector('#as-logo-file');
+    if (lp && lf) {
+      lp.onclick = function () { lf.click(); };
+      lf.onchange = async function () {
+        if (!lf.files[0]) return;
+        const rec = await S.putFile(lf.files[0]);
+        D.updateSettings({ logoImageId: rec.id });
+        toast('Логотип обновлён');
+      };
+    }
+    const lc = root.querySelector('#as-logo-clear');
+    if (lc) lc.onclick = function () { D.updateSettings({ logoImageId: '' }); toast('Логотип сброшен на текстовый'); };
+    const rd = root.querySelector('#adm-reset-demo');
+    if (rd) rd.onclick = function () { D.resetDemo(); ui.workspace = 'catalog'; toast('Демо-база восстановлена'); };
+  }
+
+  /* ================= DOSSIER MODAL WITH INLINE PDF / DOCX / PPTX / VIDEO ================= */
+  function openDossier(id, skipHash) {
+    const it = D.getItem(id);
+    if (!it) return;
+    if (!skipHash && window.history && history.replaceState) {
+      history.replaceState(null, '', '#item=' + encodeURIComponent(it.code));
+    }
+    const g = D.getGroup(it.group);
+    const sg = D.getSubgroup(it.group, it.subgroup);
+    const atts = it.attachments || [];
+    const pdfAtt = atts.find(function (a) { return a.ext === 'pdf'; });
+    const pptxAtt = atts.find(function (a) { return a.ext === 'pptx'; });
+    const docxAtt = atts.find(function (a) { return a.ext === 'docx'; });
+    const videoInfo = S.parseVideoEmbed(it.videoUrl);
+    const canMod = D.isModerator();
+    const canEd = D.canEditItem(it);
+
+    let activeTab = 'overview';
+
+    function renderDialog() {
+      const tabs = [{ id: 'overview', label: 'Обзор' }];
+      if (pdfAtt || pptxAtt) tabs.push({ id: 'pres', label: pdfAtt ? 'PDF / Презентация' : 'Слайды PPTX' });
+      if (docxAtt) tabs.push({ id: 'docx', label: 'Документ DOCX' });
+      if (videoInfo) tabs.push({ id: 'video', label: 'Видео' });
+
+      let body = '';
+      if (activeTab === 'overview') {
+        const filesHtml = atts.length
+          ? '<div style="display:flex;flex-direction:column;gap:8px;">' + atts.map(function (f) {
+              const inlineTab = (f.ext === 'pdf' || f.ext === 'pptx') ? 'pres' : (f.ext === 'docx' ? 'docx' : '');
+              return (
+                '<div class="file-row">' +
+                  '<div style="display:flex;align-items:center;gap:10px;min-width:0;">' + V.icon('file', 15) +
+                    '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + D.escapeHtml(f.name) + '</span>' +
+                  '</div>' +
+                  '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">' +
+                    '<span class="mono" style="font-size:11px;color:var(--ink-3);">' + D.escapeHtml(f.size) + '</span>' +
+                    (inlineTab ? '<button type="button" class="btn sm btn-solid" data-jump-tab="' + inlineTab + '">Смотреть</button>' : '') +
+                    '<button type="button" class="btn sm" data-dl-id="' + D.escapeHtml(f.id) + '">' + V.icon('download', 13) + '<span>Скачать</span></button>' +
+                  '</div>' +
+                '</div>'
+              );
+            }).join('') + '</div>'
+          : '<div style="font-size:13px;color:var(--ink-3);">Файлы не приложены.</div>';
+
+        const modBlock = canMod
+          ? '<div style="border-top:1px solid var(--border);padding-top:16px;display:flex;flex-direction:column;gap:12px;">' +
+              '<div class="block-label" style="margin:0;">Решение модератора / редактора</div>' +
+              '<div class="form-grid">' +
+                '<div class="form-field"><label>Статус</label><select id="m-stage" class="select">' +
+                  D.STAGES.map(function (s) { return '<option value="' + s.id + '"' + (it.stage === s.id ? ' selected' : '') + '>' + D.escapeHtml(s.label) + '</option>'; }).join('') +
+                '</select></div>' +
+                '<div class="form-field"><label>Оценка (0–100)</label><input id="m-score" type="number" min="0" max="100" class="field" value="' + (it.score == null ? '' : it.score) + '" placeholder="—"></div>' +
+                '<div class="form-field full"><label>Комментарий</label><textarea id="m-note" class="textarea" style="min-height:64px;">' + D.escapeHtml(it.reviewNote || '') + '</textarea></div>' +
+                '<div class="form-field full"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="m-feat"' + (it.featured ? ' checked' : '') + '> Закрепить как «Избранную работу» на главной</label></div>' +
+              '</div>' +
+              '<div><button type="button" class="btn btn-solid" id="m-save">' + V.icon('check', 14) + '<span>Сохранить решение</span></button></div>' +
+            '</div>'
+          : ((it.score != null || it.reviewNote)
+              ? '<div class="note-box"><strong>Заключение' + (it.score != null ? ' · ' + it.score + ' / 100' : '') + '</strong><br>' + D.escapeHtml(it.reviewNote || '') + '</div>'
+              : '');
+
+        body =
+          '<div class="dossier-plate">' + coverHtml(it) + '</div>' +
+          '<div class="meta-table">' +
+            '<div class="meta-cell"><div class="meta-label">Автор(ы)</div><div class="meta-val">' + D.escapeHtml(it.author) + '</div></div>' +
+            '<div class="meta-cell"><div class="meta-label">Подразделение</div><div class="meta-val">' + D.escapeHtml(it.unit || '—') + '</div></div>' +
+            '<div class="meta-cell"><div class="meta-label">Руководитель</div><div class="meta-val">' + D.escapeHtml(it.mentor || '—') + '</div></div>' +
+            '<div class="meta-cell"><div class="meta-label">Обновлено</div><div class="meta-val mono">' + D.escapeHtml(it.updatedAt) + '</div></div>' +
+          '</div>' +
+          '<div><div class="block-label">Описание</div><p style="margin:0;font-size:14.5px;line-height:1.68;color:var(--ink-2);">' + D.escapeHtml(it.description || it.summary) + '</p></div>' +
+          ((it.tags && it.tags.length) ? '<div class="tag-line">' + it.tags.map(function (t) { return '<span class="tag-item">' + D.escapeHtml(t) + '</span>'; }).join('') + '</div>' : '') +
+          '<div><div class="block-label">Файлы и материалы (просмотр прямо на сайте)</div>' + filesHtml + '</div>' +
+          modBlock;
+      } else if (activeTab === 'pres') {
+        body = '<div id="inline-pres-slot" style="font-size:13px;color:var(--ink-3);">Загрузка предпросмотра...</div>';
+      } else if (activeTab === 'docx') {
+        body = '<div id="inline-docx-slot" style="font-size:13px;color:var(--ink-3);">Загрузка документа...</div>';
+      } else if (activeTab === 'video' && videoInfo) {
+        body =
+          (videoInfo.embedUrl
+            ? '<div class="video-embed-wrap"><iframe src="' + D.escapeHtml(videoInfo.embedUrl) + '" allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowfullscreen title="Видео проекта"></iframe></div>'
+            : '<div class="note-box">Внешняя видеоссылка не поддерживает автоматическое встраивание.</div>') +
+          '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;font-size:13px;color:var(--ink-2);">' +
+            '<span>' + D.escapeHtml(it.videoLabel || videoInfo.provider) + '</span>' +
+            '<a class="btn sm" href="' + D.escapeHtml(videoInfo.originalUrl) + '" target="_blank" rel="noopener noreferrer">Открыть на ' + D.escapeHtml(videoInfo.provider) + '</a>' +
+          '</div>';
+      }
+
+      openModal(
+        '<div class="dialog-head">' +
+          '<div>' +
+            '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:6px;">' +
+              '<span class="mono" style="font-size:11px;color:var(--ink-3);">№ ' + D.escapeHtml(it.code) + '</span>' +
+              statusHtml(it.stage) +
+              '<span style="font-size:12px;color:var(--accent);">' + D.escapeHtml(g.short) + ' / ' + D.escapeHtml(sg.name) + '</span>' +
+            '</div>' +
+            '<h2>' + D.escapeHtml(it.title) + '</h2>' +
+            '<p class="dialog-sub">' + D.escapeHtml(it.nomination) + '</p>' +
+          '</div>' +
+          '<button type="button" class="btn-icon" id="d-close" aria-label="Закрыть">' + V.icon('x', 16) + '</button>' +
+        '</div>' +
+        '<div class="dialog-body">' +
+          '<div class="tabs-line">' +
+            tabs.map(function (t) {
+              return '<button type="button" class="tab-btn' + (activeTab === t.id ? ' active' : '') + '" data-dtab="' + t.id + '">' + t.label + '</button>';
+            }).join('') +
+          '</div>' +
+          body +
+        '</div>' +
+        '<div class="dialog-foot">' +
+          '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
+            '<button type="button" class="btn" id="d-share">' + V.icon('share', 14) + '<span>Ссылка</span></button>' +
+            (canEd ? '<button type="button" class="btn" id="d-edit">' + V.icon('edit', 14) + '<span>Редактировать</span></button>' : '') +
+            (canEd && it.stage === 'draft' ? '<button type="button" class="btn btn-solid" id="d-send">' + V.icon('send', 14) + '<span>На проверку</span></button>' : '') +
+            (D.isAdmin() ? '<button type="button" class="btn btn-danger" id="d-del">' + V.icon('trash', 14) + '<span>Удалить</span></button>' : '') +
+          '</div>' +
+          '<button type="button" class="btn" id="d-close-2">Закрыть</button>' +
+        '</div>',
+        ''
+      );
+
+      overlay.querySelector('#d-close').onclick = closeModal;
+      overlay.querySelector('#d-close-2').onclick = closeModal;
+      hydrateImages(overlay);
+      overlay.querySelectorAll('[data-dtab]').forEach(function (b) {
+        b.onclick = function () { activeTab = b.getAttribute('data-dtab'); renderDialog(); };
+      });
+      overlay.querySelectorAll('[data-jump-tab]').forEach(function (b) {
+        b.onclick = function () { activeTab = b.getAttribute('data-jump-tab'); renderDialog(); };
+      });
+
+      // Async mount clean custom PDF / Slide / PPTX viewer (zero browser toolbar!)
+      if (activeTab === 'pres') {
+        const slot = overlay.querySelector('#inline-pres-slot');
+        if (pdfAtt) {
+          if (pdfAtt.stored === 'idb') {
+            S.getBlobUrl(pdfAtt.id).then(function (url) {
+              if (!slot) return;
+              if (!url) {
+                slot.innerHTML = '<div class="empty-box">Не удалось найти файл в локальном хранилище браузера.</div>';
+                return;
+              }
+              window.ArchiveViewer.mount(slot, {
+                fileName: pdfAtt.name,
+                pdfUrl: url,
+                originalUrl: url
+              });
+            });
+          } else {
+            const slideUrls = S.createDemoSlideUrls(it, g.name, sg.name);
+            const demoPdfUrl = S.createDemoPdfUrl(it, g.name, sg.name);
+            window.ArchiveViewer.mount(slot, {
+              fileName: pdfAtt.name,
+              pages: slideUrls,
+              originalUrl: demoPdfUrl
+            });
+          }
+        } else if (pptxAtt && pptxAtt.stored === 'idb') {
+          S.extractPptxSlides(pptxAtt.id).then(function (slides) {
+            if (!slot) return;
+            if (!slides || !slides.length) {
+              slot.innerHTML = '<div class="empty-box">Не удалось извлечь текст слайдов PPTX. Вы можете скачать файл на вкладке «Обзор».</div>';
+              return;
+            }
+            slot.innerHTML = slides.map(function (sl) {
+              return '<div class="slide-card"><div class="slide-num">СЛАЙД ' + sl.num + '</div>' +
+                sl.lines.map(function (ln) { return '<p style="margin:0 0 6px;font-size:14px;">' + D.escapeHtml(ln) + '</p>'; }).join('') +
+              '</div>';
+            }).join('');
+          }).catch(function () {
+            if (slot) slot.innerHTML = '<div class="empty-box">Ошибка чтения PPTX. Используйте скачивание.</div>';
+          });
+        }
+      }
+
+      // Async mount DOCX
+      if (activeTab === 'docx' && docxAtt) {
+        const slot = overlay.querySelector('#inline-docx-slot');
+        if (docxAtt.stored === 'idb') {
+          S.extractDocxParagraphs(docxAtt.id).then(function (paras) {
+            if (!slot) return;
+            if (!paras || !paras.length) {
+              slot.innerHTML = '<div class="empty-box">Не удалось прочитать содержимое DOCX. Скачайте оригинал во вкладке «Обзор».</div>';
+              return;
+            }
+            slot.innerHTML = '<div class="docx-sheet">' + paras.map(function (p) {
+              return p.type === 'heading' ? '<h3>' + D.escapeHtml(p.text) + '</h3>' : '<p>' + D.escapeHtml(p.text) + '</p>';
+            }).join('') + '</div>';
+          }).catch(function () {
+            if (slot) slot.innerHTML = '<div class="empty-box">Формат DOCX не распознан. Скачайте оригинал.</div>';
+          });
+        } else {
+          const paras = docxAtt.demoParagraphs || [];
+          slot.innerHTML =
+            '<div style="margin-bottom:8px;font-size:12px;color:var(--ink-3);">' + D.escapeHtml(docxAtt.name) + ' · встроенное чтение DOCX без скачивания</div>' +
+            '<div class="docx-sheet">' + paras.map(function (p) {
+              return p.type === 'heading' ? '<h3>' + D.escapeHtml(p.text) + '</h3>' : '<p>' + D.escapeHtml(p.text) + '</p>';
+            }).join('') + '</div>';
+        }
+      }
+
+      // Download handlers
+      overlay.querySelectorAll('[data-dl-id]').forEach(function (b) {
+        b.onclick = function () {
+          const f = atts.find(function (x) { return x.id === b.getAttribute('data-dl-id'); });
+          if (!f) return;
+          if (f.stored === 'idb') {
+            S.getBlobUrl(f.id).then(function (url) {
+              if (!url) { toast('Файл не найден'); return; }
+              const a = document.createElement('a');
+              a.href = url; a.download = f.name; a.click();
+            });
+          } else if (f.stored === 'demo-pdf') {
+            const url = S.createDemoPdfUrl(it, g.name, sg.name);
+            const a = document.createElement('a');
+            a.href = url; a.download = f.name; a.click();
+          } else {
+            toast('Демо-документ: ' + f.name + ' (загрузите свой DOCX для реального скачивания)');
+          }
+        };
+      });
+
+      overlay.querySelector('#d-share').onclick = function () {
+        const url = location.href.split('#')[0] + '#item=' + encodeURIComponent(it.code);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(function () { toast('Ссылка скопирована'); }).catch(function () { toast('Индекс: ' + it.code); });
+        } else toast('Индекс: ' + it.code);
+      };
+
+      const ed = overlay.querySelector('#d-edit');
+      if (ed) ed.onclick = function () { openForm(it.id); };
+      const sn = overlay.querySelector('#d-send');
+      if (sn) sn.onclick = function () { D.saveItem({ id: it.id, stage: 'review' }); toast('Отправлено на проверку'); closeModal(); };
+      const dl = overlay.querySelector('#d-del');
+      if (dl) dl.onclick = function () { D.deleteItem(it.id); toast('Запись удалена'); closeModal(); };
+      const ms = overlay.querySelector('#m-save');
+      if (ms) ms.onclick = function () {
+        D.moderateItem(it.id, overlay.querySelector('#m-stage').value, overlay.querySelector('#m-score').value, overlay.querySelector('#m-note').value.trim(), overlay.querySelector('#m-feat').checked);
+        toast('Решение сохранено');
+        closeModal();
+      };
+    }
+
+    renderDialog();
+  }
+
+  /* ================= SUBMISSION / EDIT FORM WITH REAL INDEXEDDB UPLOAD ================= */
+  function openForm(itemId) {
+    const existing = itemId ? D.getItem(itemId) : null;
+    const user = D.getCurrentUser();
+    const groups = D.getGroups();
+    const base = existing || {
+      title: '',
+      group: ui.group !== 'all' ? ui.group : groups[0].id,
+      subgroup: ui.subgroup !== 'all' ? ui.subgroup : '',
+      nomination: D.NOMINATIONS[0],
+      year: '2027',
+      author: user ? user.name : '',
+      unit: user ? (user.unit || '') : '',
+      mentor: '',
+      summary: '',
+      description: '',
+      tags: [],
+      videoUrl: '',
+      videoLabel: '',
+      attachments: [],
+      stage: 'draft'
+    };
+    const files = (base.attachments || []).slice();
+    let coverImageId = base.coverImageId || '';
+
+    function subOpts(gid, sid) {
+      const g = D.getGroup(gid);
+      return (g.subgroups || []).map(function (s) {
+        return '<option value="' + s.id + '"' + (s.id === sid ? ' selected' : '') + '>' + D.escapeHtml(s.name) + '</option>';
+      }).join('');
+    }
+
+    function renderFiles() {
+      const box = overlay.querySelector('#f-files');
+      if (!box) return;
+      box.innerHTML = files.length
+        ? files.map(function (f, i) {
+            return '<div class="file-row" style="padding:7px 10px;"><span>' + D.escapeHtml(f.name) + ' · ' + D.escapeHtml(f.size) + (f.stored === 'idb' ? ' · сохранён' : '') + '</span>' +
+              '<button type="button" class="btn-icon plain" style="width:24px;height:24px;" data-rm="' + i + '">' + V.icon('x', 13) + '</button></div>';
+          }).join('')
+        : '<div style="font-size:12px;color:var(--ink-3);">Перетащите PDF, DOCX или PPTX выше — файлы откроются прямо на сайте.</div>';
+      box.querySelectorAll('[data-rm]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-rm'));
+          const rem = files.splice(idx, 1)[0];
+          if (rem && rem.stored === 'idb') S.removeFile(rem.id);
+          renderFiles();
+        };
+      });
+    }
+
+    openModal(
+      '<div class="dialog-head">' +
+        '<div><h2>' + (existing ? 'Редактирование записи' : 'Подача работы в архив') + '</h2><p class="dialog-sub">Поддерживаются реальные файлы PDF, DOCX и PPTX (сохраняются в IndexedDB браузера)</p></div>' +
+        '<button type="button" class="btn-icon" id="d-close">' + V.icon('x', 16) + '</button>' +
+      '</div>' +
+      '<form id="item-form">' +
+      '<div class="dialog-body">' +
+        '<div class="form-grid">' +
+          '<div class="form-field full"><label>Название работы *</label><input id="f-title" class="field" required value="' + D.escapeHtml(base.title) + '" placeholder="Название проекта или исследования"></div>' +
+          '<div class="form-field"><label>Раздел (группа) *</label><select id="f-group" class="select">' +
+            groups.map(function (g) { return '<option value="' + g.id + '"' + (g.id === base.group ? ' selected' : '') + '>' + D.escapeHtml(g.num + ' · ' + g.name) + '</option>'; }).join('') +
+          '</select></div>' +
+          '<div class="form-field"><label>Подгруппа *</label><select id="f-sub" class="select">' + subOpts(base.group, base.subgroup || (D.getGroup(base.group).subgroups[0] || {}).id) + '</select></div>' +
+          '<div class="form-field"><label>Формат</label><select id="f-nom" class="select">' + D.NOMINATIONS.map(function (n) { return '<option value="' + D.escapeHtml(n) + '"' + (n === base.nomination ? ' selected' : '') + '>' + D.escapeHtml(n) + '</option>'; }).join('') + '</select></div>' +
+          '<div class="form-field"><label>Год</label><select id="f-year" class="select">' + ['2027', '2026', '2025', '2024'].map(function (y) { return '<option value="' + y + '"' + (y === base.year ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select></div>' +
+          '<div class="form-field"><label>Автор(ы) *</label><input id="f-author" class="field" required value="' + D.escapeHtml(base.author) + '"></div>' +
+          '<div class="form-field"><label>Подразделение</label><input id="f-unit" class="field" value="' + D.escapeHtml(base.unit) + '"></div>' +
+          '<div class="form-field"><label>Руководитель</label><input id="f-mentor" class="field" value="' + D.escapeHtml(base.mentor) + '"></div>' +
+          '<div class="form-field"><label>Теги через запятую</label><input id="f-tags" class="field" value="' + D.escapeHtml((base.tags || []).join(', ')) + '"></div>' +
+          '<div class="form-field full"><label>Краткая аннотация *</label><input id="f-summary" class="field" required value="' + D.escapeHtml(base.summary) + '"></div>' +
+          '<div class="form-field full"><label>Описание</label><textarea id="f-desc" class="textarea">' + D.escapeHtml(base.description) + '</textarea></div>' +
+          '<div class="form-field full"><label>Ссылка на видео (VK Видео / RuTube / YouTube)</label><input id="f-video" class="field" value="' + D.escapeHtml(base.videoUrl || '') + '" placeholder="https://vk.com/video-..."></div>' +
+          '<div class="form-field full"><label>Обложка работы (PNG / JPG / WebP, необязательно)</label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="file" id="f-cover-input" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="f-cover-pick">Загрузить обложку</button><span id="f-cover-status" style="font-size:12px;color:var(--ink-3);">' + (coverImageId ? 'Обложка загружена' : 'По умолчанию используется векторная схема') + '</span><button type="button" class="btn sm" id="f-cover-clear" style="display:' + (coverImageId ? 'inline-flex' : 'none') + ';">Убрать</button></div></div>' +
+          '<div class="form-field full">' +
+            '<label>Файлы: PDF (презентация), DOCX, PPTX, XLSX, ZIP</label>' +
+            '<div class="dropzone" id="f-drop">' +
+              V.icon('upload', 20) +
+              '<span><strong>Нажмите для выбора</strong> или перетащите файлы сюда</span>' +
+              '<span style="font-size:11.5px;color:var(--ink-3);">PDF и DOCX можно сразу открыть и прочитать прямо на сайте</span>' +
+              '<input type="file" id="f-file-input" multiple accept=".pdf,.docx,.pptx,.xlsx,.zip,.png,.jpg,.jpeg" style="display:none;">' +
+            '</div>' +
+            '<div id="f-files" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;"></div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="dialog-foot">' +
+        '<button type="button" class="btn" id="f-cancel">Отмена</button>' +
+        '<div style="display:flex;gap:8px;">' +
+          '<button type="submit" data-mode="draft" class="btn">Сохранить черновик</button>' +
+          '<button type="submit" data-mode="submit" class="btn btn-solid">' + V.icon('send', 14) + '<span>' + (D.isModerator() ? 'Опубликовать' : 'Отправить на проверку') + '</span></button>' +
+        '</div>' +
+      '</div>' +
+      '</form>',
+      'medium'
+    );
+
+    renderFiles();
+    overlay.querySelector('#d-close').onclick = closeModal;
+    overlay.querySelector('#f-cancel').onclick = closeModal;
+
+    const grp = overlay.querySelector('#f-group');
+    const sub = overlay.querySelector('#f-sub');
+    grp.onchange = function () {
+      const firstSub = (D.getGroup(grp.value).subgroups || [])[0];
+      sub.innerHTML = subOpts(grp.value, firstSub ? firstSub.id : '');
+    };
+
+    const drop = overlay.querySelector('#f-drop');
+    const fileInp = overlay.querySelector('#f-file-input');
+    drop.onclick = function () { fileInp.click(); };
+
+    const covPick = overlay.querySelector('#f-cover-pick');
+    const covInp = overlay.querySelector('#f-cover-input');
+    const covStat = overlay.querySelector('#f-cover-status');
+    const covClr = overlay.querySelector('#f-cover-clear');
+    covPick.onclick = function () { covInp.click(); };
+    covInp.onchange = async function () {
+      if (!covInp.files[0]) return;
+      const rec = await S.putFile(covInp.files[0]);
+      coverImageId = rec.id;
+      covStat.textContent = 'Загружено: ' + rec.name;
+      covClr.style.display = 'inline-flex';
+      toast('Обложка прикреплена');
+    };
+    covClr.onclick = function () {
+      coverImageId = '';
+      covStat.textContent = 'По умолчанию используется векторная схема';
+      covClr.style.display = 'none';
+    };
+
+    async function handleFiles(fileList) {
+      for (let i = 0; i < fileList.length; i++) {
+        try {
+          const saved = await S.putFile(fileList[i]);
+          files.push(saved);
+        } catch (err) {
+          toast('Не удалось сохранить файл: ' + fileList[i].name);
+        }
+      }
+      renderFiles();
+      toast('Файлы прикреплены');
+    }
+
+    fileInp.onchange = function () { if (fileInp.files.length) handleFiles(fileInp.files); };
+    drop.ondragover = function (e) { e.preventDefault(); drop.classList.add('dragover'); };
+    drop.ondragleave = function () { drop.classList.remove('dragover'); };
+    drop.ondrop = function (e) {
+      e.preventDefault();
+      drop.classList.remove('dragover');
+      if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
+    };
+
+    let mode = 'submit';
+    overlay.querySelectorAll('[data-mode]').forEach(function (b) { b.onclick = function () { mode = b.getAttribute('data-mode'); }; });
+    overlay.querySelector('#item-form').onsubmit = function (e) {
+      e.preventDefault();
+      const vUrl = overlay.querySelector('#f-video').value.trim();
+      const nextStage = mode === 'submit'
+        ? (D.isModerator() ? 'published' : 'review')
+        : (existing && ['published', 'featured', 'laureate'].indexOf(existing.stage) !== -1 ? existing.stage : 'draft');
+
+      D.saveItem({
+        id: existing ? existing.id : undefined,
+        title: overlay.querySelector('#f-title').value.trim(),
+        group: grp.value,
+        subgroup: sub.value,
+        nomination: overlay.querySelector('#f-nom').value,
+        year: overlay.querySelector('#f-year').value,
+        author: overlay.querySelector('#f-author').value.trim(),
+        unit: overlay.querySelector('#f-unit').value.trim(),
+        mentor: overlay.querySelector('#f-mentor').value.trim(),
+        summary: overlay.querySelector('#f-summary').value.trim(),
+        description: overlay.querySelector('#f-desc').value.trim() || overlay.querySelector('#f-summary').value.trim(),
+        tags: overlay.querySelector('#f-tags').value.split(',').map(function (t) { return t.trim(); }).filter(Boolean),
+        videoUrl: vUrl,
+        videoLabel: vUrl ? (S.parseVideoEmbed(vUrl).provider + ' · видеоматериал') : '',
+        coverImageId: coverImageId,
+        attachments: files,
+        stage: nextStage
+      });
+      toast(nextStage === 'published' ? 'Опубликовано в архиве' : (nextStage === 'review' ? 'Отправлено — модератор получил уведомление' : 'Черновик сохранён'));
+      closeModal();
+    };
+  }
+
+  /* ================= AUTH MODAL ================= */
+  function openAuth(initialTab) {
+    let tab = initialTab || 'login';
+    const allowReg = D.getSettings().allowRegistration;
+
+    function draw() {
+      const body = tab === 'login'
+        ? '<form id="login-form" style="display:flex;flex-direction:column;gap:14px;">' +
+            '<div class="form-field"><label>Логин или Email</label><input id="l-user" class="field" required placeholder="Введите логин"></div>' +
+            '<div class="form-field"><label>Пароль</label><input id="l-pass" type="password" class="field" required placeholder="Введите пароль"></div>' +
+            '<div id="l-err" style="font-size:12.5px;color:var(--tone-danger);display:none;"></div>' +
+            '<button type="submit" class="btn btn-solid" style="width:100%;">Войти</button>' +
+          '</form>' +
+          '<details class="demo-creds">' +
+            '<summary>Демо-доступы для проверки прототипа</summary>' +
+            '<div style="margin-top:6px;color:var(--ink-3);font-size:11.5px;">Локальная симуляция ролей (на боевом сайте проверка выполняется на сервере).</div>' +
+            '<div class="demo-cred-row"><span><strong>Администратор</strong> · <span class="mono">admin / admin123</span></span><button type="button" class="btn sm" data-fill="admin|admin123">Заполнить</button></div>' +
+            '<div class="demo-cred-row"><span><strong>Модератор</strong> · <span class="mono">moderator / mod123</span></span><button type="button" class="btn sm" data-fill="moderator|mod123">Заполнить</button></div>' +
+            '<div class="demo-cred-row"><span><strong>Участник</strong> · <span class="mono">ivan / user123</span></span><button type="button" class="btn sm" data-fill="ivan|user123">Заполнить</button></div>' +
+          '</details>'
+        : '<form id="reg-form" style="display:flex;flex-direction:column;gap:12px;">' +
+            '<div class="form-grid">' +
+              '<div class="form-field full"><label>ФИО *</label><input id="r-name" class="field" required placeholder="Имя и фамилия"></div>' +
+              '<div class="form-field"><label>Логин *</label><input id="r-login" class="field" required></div>' +
+              '<div class="form-field"><label>Пароль *</label><input id="r-pass" type="password" class="field" required></div>' +
+              '<div class="form-field"><label>Email</label><input id="r-email" type="email" class="field"></div>' +
+              '<div class="form-field"><label>Подразделение</label><input id="r-unit" class="field"></div>' +
+            '</div>' +
+            '<div id="r-err" style="font-size:12.5px;color:var(--tone-danger);display:none;"></div>' +
+            '<button type="submit" class="btn btn-solid" style="width:100%;">Зарегистрироваться как участник</button>' +
+          '</form>';
+
+      openModal(
+        '<div class="dialog-head">' +
+          '<div><h2>Вход в систему</h2><p class="dialog-sub">Раздельный доступ для участников, модераторов и администраторов</p></div>' +
+          '<button type="button" class="btn-icon" id="d-close">' + V.icon('x', 16) + '</button>' +
+        '</div>' +
+        '<div class="dialog-body">' +
+          '<div class="tabs-line">' +
+            '<button type="button" class="tab-btn' + (tab === 'login' ? ' active' : '') + '" data-atab="login">Вход</button>' +
+            (allowReg ? '<button type="button" class="tab-btn' + (tab === 'reg' ? ' active' : '') + '" data-atab="reg">Регистрация участника</button>' : '') +
+          '</div>' +
+          body +
+        '</div>',
+        'narrow'
+      );
+
+      overlay.querySelector('#d-close').onclick = closeModal;
+      overlay.querySelectorAll('[data-atab]').forEach(function (b) { b.onclick = function () { tab = b.getAttribute('data-atab'); draw(); }; });
+      overlay.querySelectorAll('[data-fill]').forEach(function (b) {
+        b.onclick = function () {
+          const p = b.getAttribute('data-fill').split('|');
+          overlay.querySelector('#l-user').value = p[0];
+          overlay.querySelector('#l-pass').value = p[1];
+        };
+      });
+
+      const lf = overlay.querySelector('#login-form');
+      if (lf) lf.onsubmit = function (e) {
+        e.preventDefault();
+        const res = D.login(overlay.querySelector('#l-user').value, overlay.querySelector('#l-pass').value);
+        if (!res.ok) {
+          const er = overlay.querySelector('#l-err');
+          er.textContent = res.error; er.style.display = 'block';
+          return;
+        }
+        closeModal();
+        toast('Вы вошли как ' + D.ROLE_LABELS[res.user.role]);
+        if (res.user.role === 'admin') goWorkspace('admin', 'groups');
+        else if (res.user.role === 'moderator') goWorkspace('moderator', 'notifs');
+        else goWorkspace('my');
+      };
+
+      const rf = overlay.querySelector('#reg-form');
+      if (rf) rf.onsubmit = function (e) {
+        e.preventDefault();
+        const res = D.registerParticipant({
+          name: overlay.querySelector('#r-name').value,
+          login: overlay.querySelector('#r-login').value,
+          pass: overlay.querySelector('#r-pass').value,
+          email: overlay.querySelector('#r-email').value,
+          unit: overlay.querySelector('#r-unit').value
+        });
+        if (!res.ok) {
+          const er = overlay.querySelector('#r-err');
+          er.textContent = res.error; er.style.display = 'block';
+          return;
+        }
+        closeModal();
+        toast('Заявка на регистрацию отправлена модератору');
+        goWorkspace('my');
+      };
+    }
+
+    draw();
+  }
+
+  /* ================= SETTINGS MODAL ================= */
+  function openSettings() {
+    const p = D.getPrefs();
+    openModal(
+      '<div class="dialog-head">' +
+        '<div><h2>Настройки интерфейса</h2><p class="dialog-sub">Тема оформления, плотность списка и поведение боковой панели</p></div>' +
+        '<button type="button" class="btn-icon" id="d-close">' + V.icon('x', 16) + '</button>' +
+      '</div>' +
+      '<div class="dialog-body">' +
+        '<div><div class="block-label">Тема</div>' +
+          '<div class="theme-choice-grid">' +
+            '<button type="button" class="theme-choice' + (p.theme === 'light' ? ' active' : '') + '" data-th="light">' +
+              '<div class="theme-swatch-bar"><span style="background:#f7f7f5;"></span><span style="background:#ffffff;"></span></div>' +
+              '<strong>Светлая</strong>' +
+            '</button>' +
+            '<button type="button" class="theme-choice' + (p.theme === 'dark' ? ' active' : '') + '" data-th="dark">' +
+              '<div class="theme-swatch-bar"><span style="background:#131311;"></span><span style="background:#0e0e0d;"></span></div>' +
+              '<strong>Тёмная</strong>' +
+            '</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="form-grid">' +
+          '<div class="form-field"><label>Вид каталога</label><select id="sp-view" class="select"><option value="table"' + (p.view === 'table' ? ' selected' : '') + '>Реестр</option><option value="grid"' + (p.view === 'grid' ? ' selected' : '') + '>Карточки</option></select></div>' +
+          '<div class="form-field"><label>Плотность</label><select id="sp-den" class="select"><option value="standard"' + (p.density === 'standard' ? ' selected' : '') + '>Стандартная</option><option value="compact"' + (p.density === 'compact' ? ' selected' : '') + '>Компактная</option></select></div>' +
+          '<div class="form-field full"><label>Записей на странице</label><select id="sp-size" class="select"><option value="6"' + (Number(p.pageSize) === 6 ? ' selected' : '') + '>6</option><option value="10"' + ((Number(p.pageSize) || 10) === 10 ? ' selected' : '') + '>10</option><option value="20"' + (Number(p.pageSize) === 20 ? ' selected' : '') + '>20</option><option value="50"' + (Number(p.pageSize) === 50 ? ' selected' : '') + '>50</option></select></div>' +
+        '</div>' +
+        '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="sp-col"' + (p.sidebarCollapsed ? ' checked' : '') + '> Свернуть левую панель навигации</label>' +
+      '</div>' +
+      '<div class="dialog-foot">' +
+        '<span style="font-size:12px;color:var(--ink-3);">Сохраняется автоматически</span>' +
+        '<button type="button" class="btn btn-solid" id="d-close-2">Готово</button>' +
+      '</div>',
+      'narrow'
+    );
+    overlay.querySelector('#d-close').onclick = closeModal;
+    overlay.querySelector('#d-close-2').onclick = closeModal;
+    overlay.querySelectorAll('[data-th]').forEach(function (b) {
+      b.onclick = function () { D.setPref('theme', b.getAttribute('data-th')); openSettings(); };
+    });
+    overlay.querySelector('#sp-view').onchange = function (e) { D.setPref('view', e.target.value); };
+    overlay.querySelector('#sp-den').onchange = function (e) { D.setPref('density', e.target.value); };
+    overlay.querySelector('#sp-size').onchange = function (e) { D.setPref('pageSize', Number(e.target.value)); ui.page = 1; };
+    overlay.querySelector('#sp-col').onchange = function (e) { D.setPref('sidebarCollapsed', e.target.checked); };
+  }
+
+  function render() {
+    applyRootAttrs();
+    if (ui.workspace === 'admin' && !D.isAdmin()) ui.workspace = 'catalog';
+    if (ui.workspace === 'moderator' && !D.isModerator()) ui.workspace = 'catalog';
+    if (ui.workspace === 'my' && !D.getCurrentUser()) ui.workspace = 'catalog';
+    renderChrome();
+    const main = document.getElementById('main-content');
+    if (ui.workspace === 'rules') renderRulesWorkspace(main);
+    else if (ui.workspace === 'my') renderMyWorkspace(main);
+    else if (ui.workspace === 'moderator') renderModeratorWorkspace(main);
+    else if (ui.workspace === 'admin') renderAdminWorkspace(main);
+    else renderCatalogWorkspace(main);
+  }
+
+  function handleHashRoute() {
+    const h = location.hash || '';
+    if (h.indexOf('#item=') === 0) {
+      const code = decodeURIComponent(h.slice(6));
+      const found = D.getItems().find(function (x) { return x.code === code || x.id === code; });
+      if (found) openDossier(found.id, true);
+    }
+  }
+
+  function init() {
+    document.getElementById('ic-all').innerHTML = V.icon('folder', 14);
+    const icRules = document.getElementById('ic-rules');
+    if (icRules) icRules.innerHTML = V.icon('book', 14);
+    document.getElementById('ic-my').innerHTML = V.icon('user', 14);
+    document.getElementById('ic-mod').innerHTML = V.icon('bell', 14);
+    document.getElementById('ic-admin').innerHTML = V.icon('shield', 14);
+    document.getElementById('ic-settings').innerHTML = V.icon('settings', 14);
+    document.getElementById('btn-collapse-rail').innerHTML = V.icon('panelLeftClose', 16);
+    document.getElementById('btn-expand-rail').innerHTML = V.icon('panelLeftOpen', 16);
+    document.getElementById('btn-menu').innerHTML = V.icon('menu', 18);
+    document.getElementById('btn-settings-mobile').innerHTML = V.icon('settings', 16);
+
+    document.getElementById('brand-home').onclick = function (e) { e.preventDefault(); goCatalog('all', 'all', false); };
+    document.getElementById('nav-root').onclick = function () { goCatalog('all', 'all', false); };
+    const navRules = document.getElementById('nav-rules');
+    if (navRules) navRules.onclick = function () { goWorkspace('rules'); };
+    const footRules = document.getElementById('footer-rules-btn');
+    if (footRules) footRules.onclick = function () { goWorkspace('rules'); };
+    document.getElementById('nav-my').onclick = function () { goWorkspace('my'); };
+    document.getElementById('nav-mod').onclick = function () { goWorkspace('moderator', 'notifs'); };
+    document.getElementById('nav-admin').onclick = function () { goWorkspace('admin', 'groups'); };
+    document.getElementById('btn-settings-rail').onclick = function () { openSettings(); };
+    document.getElementById('btn-settings-mobile').onclick = function () { openSettings(); };
+    document.getElementById('btn-theme-quick').onclick = function () {
+      D.setPref('theme', D.getPrefs().theme === 'dark' ? 'light' : 'dark');
+    };
+    document.getElementById('btn-collapse-rail').onclick = function () { D.setPref('sidebarCollapsed', true); };
+    document.getElementById('btn-expand-rail').onclick = function () { D.setPref('sidebarCollapsed', false); };
+    document.getElementById('btn-menu').onclick = function () {
+      const open = document.getElementById('rail').classList.toggle('open');
+      const bd = document.getElementById('rail-backdrop');
+      if (bd) bd.classList.toggle('open', open);
+    };
+    const bd = document.getElementById('rail-backdrop');
+    if (bd) bd.onclick = closeMobileRail;
+
+    window.addEventListener('hashchange', handleHashRoute);
+    D.onChange(render);
+    render();
+    handleHashRoute();
+  }
+
+  init();
+})();
