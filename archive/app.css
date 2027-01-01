@@ -940,6 +940,7 @@ button, input, select, textarea { font-family: inherit; }
   backdrop-filter: blur(4px);
 }
 .overlay.open { display: flex; }
+.overlay.stacked { z-index: 130; }
 
 .dialog {
   width: min(980px, 100%);
@@ -1649,3 +1650,39 @@ button, input, select, textarea { font-family: inherit; }
   .lightbox.is-multi .lightbox-img,
   .lightbox.is-multi .lightbox-video { max-width: 100%; }
 }
+
+/* ===== Personal data consent ===== */
+.link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.link-btn:hover { color: var(--ink); }
+.form-field .consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.55;
+  color: var(--ink);
+  cursor: pointer;
+}
+.consent-row input { flex-shrink: 0; margin-top: 3px; }
+.consent-status {
+  padding: 10px 14px;
+  border: 1px dashed var(--border);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--ink-2);
+}
+.pd-text { font-size: 14px; line-height: 1.7; color: var(--ink-2); white-space: pre-line; }
+.consent-line { font-size: 13px; line-height: 1.55; color: var(--ink-2); }

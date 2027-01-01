@@ -242,6 +242,72 @@
     show(idx);
   }
 
+  function stampNow() {
+    const d = new Date();
+    return d.toISOString().slice(0, 10) + ' ' + d.toTimeString().slice(0, 5);
+  }
+
+  /* Participant's consent to personal data processing; the admin can replace the text in site settings */
+  function pdConsentText() {
+    const s = D.getSettings();
+    if (s.pdConsentText && s.pdConsentText.trim()) return s.pdConsentText.trim();
+    return [
+      'Я, действуя свободно, своей волей и в своём интересе, даю согласие «' + (s.siteTitle || 'Архив') + '» (далее — Оператор) на обработку моих персональных данных на следующих условиях.',
+      '',
+      '1. Какие данные обрабатываются: имя, указанное при подаче работы, подразделение, сведения о руководителе, email и логин, указанные при регистрации, а также загруженные материалы работы, включая фотографии и видео.',
+      '2. Зачем обрабатываются: регистрация и ведение аккаунта участника, приём, проверка, оценка и публикация работ в архиве, уведомления о статусе работы, формирование каталога и статистики.',
+      '3. Что с ними делается: сбор, запись, систематизация, накопление, хранение, уточнение, извлечение, использование, передача (предоставление, доступ), блокирование, удаление и уничтожение — как с использованием средств автоматизации, так и без них.',
+      '4. Срок обработки: с момента дачи согласия до его отзыва либо до достижения целей обработки.',
+      '5. Согласие оформляется отметкой в чекбоксе на сайте и считается простой электронной подписью, равнозначной собственноручной подписи.',
+      '6. Согласие можно отозвать в любой момент, написав на ' + (s.contactEmail || 'archive@example.ru') + '. После отзыва работа и связанные с ней данные удаляются из открытого доступа.'
+    ].join('\n');
+  }
+
+  function openConsentSheet() {
+    openSheet('Согласие на обработку персональных данных', '<div class="pd-text">' + D.escapeHtml(pdConsentText()) + '</div>');
+  }
+
+  function isItemOwner(it) {
+    const u = D.getCurrentUser();
+    return it.ownerId === (u ? u.id : 'guest');
+  }
+
+  /* Small modal stacked above the current one, so an open form stays intact */
+  function openSheet(title, bodyHtml) {
+    const prevOverflow = document.body.style.overflow;
+    const opener = document.activeElement;
+    const el = document.createElement('div');
+    el.className = 'overlay open stacked';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-modal', 'true');
+    el.innerHTML =
+      '<div class="dialog narrow">' +
+        '<div class="dialog-head">' +
+          '<div><h2>' + D.escapeHtml(title) + '</h2></div>' +
+          '<button type="button" class="btn-icon" data-sheet-close aria-label="Закрыть">' + V.icon('x', 16) + '</button>' +
+        '</div>' +
+        '<div class="dialog-body">' + bodyHtml + '</div>' +
+        '<div class="dialog-foot"><span></span><button type="button" class="btn btn-solid" data-sheet-close>Понятно</button></div>' +
+      '</div>';
+    document.body.appendChild(el);
+    document.body.style.overflow = 'hidden';
+    function close() {
+      document.body.removeChild(el);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey, true);
+      if (opener && opener.focus) opener.focus();
+    }
+    // Capture phase, so the form underneath does not also react to Esc
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    }
+    el.addEventListener('click', function (e) {
+      if (e.target === el || e.target.closest('[data-sheet-close]')) close();
+    });
+    window.addEventListener('keydown', onKey, true);
+    el.querySelector('[data-sheet-close]').focus();
+  }
+
   let overlay = null;
   let toastEl = null;
   let toastTimer = null;
@@ -904,6 +970,7 @@
         '<div class="rule-col"><span class="rub-num">02</span><h3>Видеоматериалы</h3><p>' + D.escapeHtml(s.rulesVideo) + '</p></div>' +
         '<div class="rule-col"><span class="rub-num">03</span><h3>Порядок проверки</h3><p>' + D.escapeHtml(s.rulesReview) + '</p></div>' +
       '</div>' +
+      '<div class="note-box"><strong>Персональные данные:</strong> работа принимается только при согласии участника на обработку персональных данных. <button type="button" class="link-btn" data-consent-open>Читать текст согласия</button></div>' +
       '<div>' +
         '<div class="block-label">Этапы публикации</div>' +
         '<div class="rules-steps">' +
@@ -1042,6 +1109,7 @@
             '<div class="form-field"><label>Логотип в боковой панели (PNG / SVG / WebP)</label><div style="display:flex;gap:6px;flex-wrap:wrap;"><input type="file" id="as-logo-file" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="as-logo-pick">Загрузить логотип</button>' + (settings.logoImageId ? '<button type="button" class="btn sm" id="as-logo-clear">Сбросить</button>' : '') + '</div></div>' +
             '<div class="form-field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="as-sub"' + (settings.allowSubmissions ? ' checked' : '') + '> Разрешить подачу работ участникам</label></div>' +
             '<div class="form-field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="as-reg"' + (settings.allowRegistration ? ' checked' : '') + '> Разрешить регистрацию новых участников</label></div>' +
+            '<div class="form-field full"><label>Текст согласия на обработку персональных данных</label><textarea id="as-pd-text" class="textarea" placeholder="Оставьте пустым — используется стандартный текст (в него подставляются название сайта и email редакции)">' + D.escapeHtml(settings.pdConsentText || '') + '</textarea></div>' +
           '</div>' +
           '<div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px;">' +
             '<button type="submit" class="btn btn-solid">Сохранить настройки</button>' +
@@ -1159,7 +1227,8 @@
         contactEmail: root.querySelector('#as-email').value.trim(),
         contactNote: root.querySelector('#as-cnote').value.trim(),
         allowSubmissions: root.querySelector('#as-sub').checked,
-        allowRegistration: root.querySelector('#as-reg').checked
+        allowRegistration: root.querySelector('#as-reg').checked,
+        pdConsentText: root.querySelector('#as-pd-text').value.trim()
       });
       toast('Настройки сайта сохранены');
     };
@@ -1242,6 +1311,9 @@
 
         const modBlock = canMod
           ? '<div style="border-top:1px solid var(--border);padding-top:16px;display:flex;flex-direction:column;gap:12px;">' +
+              '<div class="consent-line">Согласие на обработку персональных данных: <strong>' +
+                (it.pdConsentAt ? 'получено ' + D.escapeHtml(it.pdConsentAt) : 'не получено') +
+              '</strong> · <button type="button" class="link-btn" data-consent-open>текст</button></div>' +
               '<div class="block-label" style="margin:0;">Решение модератора / редактора</div>' +
               '<div class="form-grid">' +
                 '<div class="form-field"><label>Статус</label><select id="m-stage" class="select">' +
@@ -1432,7 +1504,15 @@
       const ed = overlay.querySelector('#d-edit');
       if (ed) ed.onclick = function () { openForm(it.id); };
       const sn = overlay.querySelector('#d-send');
-      if (sn) sn.onclick = function () { D.saveItem({ id: it.id, stage: 'review' }); toast('Отправлено на проверку'); closeModal(); };
+      if (sn) sn.onclick = function () {
+        // works saved before consent was introduced have to confirm it first
+        if (!it.pdConsentAt && isItemOwner(it)) {
+          toast('Нужно согласие на обработку персональных данных — подтвердите его в форме');
+          openForm(it.id);
+          return;
+        }
+        D.saveItem({ id: it.id, stage: 'review' }); toast('Отправлено на проверку'); closeModal();
+      };
       const dl = overlay.querySelector('#d-del');
       if (dl) dl.onclick = function () { D.deleteItem(it.id); toast('Запись удалена'); closeModal(); };
       const ms = overlay.querySelector('#m-save');
@@ -1468,6 +1548,19 @@
       attachments: [],
       stage: 'draft'
     };
+    // The author ticks the consent; a moderator editing someone else's work only sees its status
+    const isOwner = !existing || isItemOwner(existing);
+    const consentHtml = isOwner
+      ? '<div class="form-field full">' +
+          '<label class="consent-row"><input type="checkbox" id="f-consent" required' + (existing && existing.pdConsentAt ? ' checked' : '') + '>' +
+            '<span>Я даю <button type="button" class="link-btn" data-consent-open>согласие на обработку моих персональных данных</button> и подтверждаю, что ознакомлен(а) с его текстом</span>' +
+          '</label>' +
+        '</div>'
+      : '<div class="form-field full">' +
+          '<div class="consent-status">Согласие автора на обработку персональных данных: <strong>' +
+            (existing.pdConsentAt ? 'получено ' + D.escapeHtml(existing.pdConsentAt) : 'не получено') +
+          '</strong> · <button type="button" class="link-btn" data-consent-open>текст согласия</button></div>' +
+        '</div>';
     const files = (base.attachments || []).slice();
     let coverImageId = base.coverImageId || '';
     let media = attachedMedia(base).map(function (m) { return Object.assign({}, m); });
@@ -1535,6 +1628,7 @@
             '</div>' +
             '<div id="f-files" style="display:flex;flex-direction:column;gap:6px;margin-top:8px;"></div>' +
           '</div>' +
+          consentHtml +
         '</div>' +
       '</div>' +
       '<div class="dialog-foot">' +
@@ -1551,6 +1645,12 @@
     renderFiles();
     overlay.querySelector('#d-close').onclick = closeModal;
     overlay.querySelector('#f-cancel').onclick = closeModal;
+    const consentBox = overlay.querySelector('#f-consent');
+    if (consentBox) {
+      // our own hint instead of the browser's one, whose language follows the browser UI
+      consentBox.addEventListener('invalid', function () { consentBox.setCustomValidity('Подтвердите согласие на обработку персональных данных'); });
+      consentBox.addEventListener('change', function () { consentBox.setCustomValidity(''); });
+    }
 
     const grp = overlay.querySelector('#f-group');
     const sub = overlay.querySelector('#f-sub');
@@ -1664,7 +1764,8 @@
         ? (D.isModerator() ? 'published' : 'review')
         : (existing && ['published', 'featured', 'laureate'].indexOf(existing.stage) !== -1 ? existing.stage : 'draft');
 
-      D.saveItem({
+      const consentBox = overlay.querySelector('#f-consent');
+      const payload = {
         id: existing ? existing.id : undefined,
         title: overlay.querySelector('#f-title').value.trim(),
         group: grp.value,
@@ -1684,7 +1785,10 @@
         photoIds: media.filter(function (m) { return m.kind !== 'video'; }).map(function (m) { return m.id; }),
         attachments: files,
         stage: nextStage
-      });
+      };
+      // the first consent is kept, later saves do not overwrite its date
+      if (consentBox && consentBox.checked) payload.pdConsentAt = (existing && existing.pdConsentAt) || stampNow();
+      D.saveItem(payload);
       toast(nextStage === 'published' ? 'Опубликовано в архиве' : (nextStage === 'review' ? 'Отправлено — модератор получил уведомление' : 'Черновик сохранён'));
       closeModal();
     };
@@ -1893,6 +1997,9 @@
     if (bd) bd.onclick = closeMobileRail;
 
     window.addEventListener('hashchange', handleHashRoute);
+    document.addEventListener('click', function (e) {
+      if (e.target.closest && e.target.closest('[data-consent-open]')) openConsentSheet();
+    });
     D.onChange(render);
     render();
     handleHashRoute();
