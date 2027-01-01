@@ -89,6 +89,53 @@
     getMode: function () { return mode; },
     isApi: function () { return mode === 'api'; },
     request: request,
-    uploadFileDirect: uploadFileDirect
+    uploadFileDirect: uploadFileDirect,
+    bootstrap: function () { return request('/api/public/bootstrap'); },
+    me: function () { return request('/api/auth/me'); },
+    login: function (login, password) {
+      return request('/api/auth/login', { method: 'POST', body: { login: login, password: password } });
+    },
+    register: function (payload) {
+      return request('/api/auth/register', { method: 'POST', body: payload });
+    },
+    logout: function () {
+      return request('/api/auth/logout', { method: 'POST' });
+    },
+    myItems: function () { return request('/api/items/mine'); },
+    getItem: function (id) { return request('/api/items/' + encodeURIComponent(id)); },
+    createItem: function (payload) { return request('/api/items', { method: 'POST', body: payload }); },
+    updateItem: function (id, payload) { return request('/api/items/' + encodeURIComponent(id), { method: 'PATCH', body: payload }); },
+    deleteItem: function (id) { return request('/api/items/' + encodeURIComponent(id), { method: 'DELETE' }); },
+    deleteFile: function (fileId) { return request('/api/files/' + encodeURIComponent(fileId), { method: 'DELETE' }); },
+    getFileUrl: function (fileId, download) {
+      return request('/api/files/' + encodeURIComponent(fileId) + '/url' + (download ? '?download=1' : ''));
+    },
+    moderatorOverview: function () { return request('/api/moderator/overview'); },
+    readAllNotifs: function () { return request('/api/moderator/notifications/read-all', { method: 'POST' }); },
+    moderateItem: function (id, payload) {
+      return request('/api/moderator/items/' + encodeURIComponent(id), { method: 'PATCH', body: payload });
+    },
+    saveResults: function (payload) {
+      return request('/api/moderator/results', { method: 'PUT', body: payload });
+    },
+    adminOverview: function () { return request('/api/admin/overview'); },
+    saveSettings: function (payload) { return request('/api/admin/settings', { method: 'PUT', body: payload }); },
+    addGroup: function (name, short) { return request('/api/admin/groups', { method: 'POST', body: { name: name, short: short } }); },
+    renameGroup: function (id, name, short) {
+      return request('/api/admin/groups/' + encodeURIComponent(id), { method: 'PATCH', body: { name: name, short: short } });
+    },
+    reorderGroups: function (ids) { return request('/api/admin/groups/reorder', { method: 'PUT', body: { ids: ids } }); },
+    deleteGroup: function (id) { return request('/api/admin/groups/' + encodeURIComponent(id), { method: 'DELETE' }); },
+    addSubgroup: function (groupId, name) {
+      return request('/api/admin/groups/' + encodeURIComponent(groupId) + '/subgroups', { method: 'POST', body: { name: name } });
+    },
+    deleteSubgroup: function (subId) {
+      return request('/api/admin/subgroups/' + encodeURIComponent(subId), { method: 'DELETE' });
+    },
+    createUser: function (payload) { return request('/api/admin/users', { method: 'POST', body: payload }); },
+    updateUser: function (id, payload) {
+      return request('/api/admin/users/' + encodeURIComponent(id), { method: 'PATCH', body: payload });
+    },
+    deleteUser: function (id) { return request('/api/admin/users/' + encodeURIComponent(id), { method: 'DELETE' }); }
   };
 })();

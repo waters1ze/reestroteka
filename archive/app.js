@@ -362,6 +362,7 @@
     overlay.innerHTML = '<div class="dialog' + (sizeClass ? ' ' + sizeClass : '') + '">' + html + '</div>';
     overlay.classList.add('open');
     document.body.style.overflow = 'hidden';
+    updateTabIndicators(overlay);
   }
 
   function closeModal(skipCancelHook) {
@@ -524,6 +525,13 @@
         e.stopPropagation();
         ui.workspace = 'catalog';
         ui.stages = ui.stages.filter(function (s) { return ['published', 'featured', 'laureate'].indexOf(s) !== -1; });
+        if (isApiActive()) {
+          window.ArchiveApi.logout().catch(function () {}).finally(function () {
+            D.hydrateFromApi({ user: null });
+            toast('Вы вышли из аккаунта');
+          });
+          return;
+        }
         D.logout();
         toast('Вы вышли из аккаунта');
       });
@@ -573,7 +581,7 @@
     // Minimal uncluttered topbar actions
     const topAct = document.getElementById('topbar-actions');
     const unread = D.unreadCount();
-    let actions = '';
+    let actions = '<button type="button" class="cmd-trigger" id="top-cmd" aria-label="Быстрый поиск">' + V.icon('search', 13) + '<span>Поиск</span><kbd>Ctrl+K</kbd></button>';
     if (D.isModerator()) {
       actions += '<button type="button" class="btn-icon dot-badge" id="top-bell" title="Уведомления" aria-label="Уведомления">' +
         V.icon('bell', 15) + (unread > 0 ? '<span class="dot-badge-num">' + unread + '</span>' : '') +
@@ -587,6 +595,8 @@
     }
     topAct.innerHTML = actions;
 
+    const topCmd = topAct.querySelector('#top-cmd');
+    if (topCmd) topCmd.onclick = function () { openCommandPalette(); };
     const topBell = topAct.querySelector('#top-bell');
     if (topBell) topBell.onclick = function () { goWorkspace('moderator', 'notifs'); };
     const topLogin = topAct.querySelector('#top-login');
@@ -604,6 +614,13 @@
       if (user) {
         ui.workspace = 'catalog';
         ui.stages = ui.stages.filter(function (s) { return ['published', 'featured', 'laureate'].indexOf(s) !== -1; });
+        if (isApiActive()) {
+          window.ArchiveApi.logout().catch(function () {}).finally(function () {
+            D.hydrateFromApi({ user: null });
+            toast('Вы вышли из аккаунта');
+          });
+          return;
+        }
         D.logout();
         toast('Вы вышли из аккаунта');
       } else openAuth('login');
@@ -757,7 +774,15 @@
     if (ui.subgroup !== 'all') heading = D.getSubgroup(ui.group, ui.subgroup).name;
     else if (ui.group !== 'all') heading = D.getGroup(ui.group).name;
 
-    const bodyHtml = !list.length
+    const bodyHtml = D.isLoading()
+      ? (prefs.view === 'table'
+          ? '<div class="registry">' + [0, 1, 2, 3, 4].map(function () {
+              return '<div class="skel-row"><div class="skel skel-line short"></div><div class="skel skel-line mid"></div><div class="skel skel-line short"></div><div class="skel skel-line short"></div></div>';
+            }).join('') + '</div>'
+          : '<div class="cards-grid">' + [0, 1, 2].map(function () {
+              return '<div class="skel-card"><div class="skel skel-media"></div><div class="skel-body"><div class="skel skel-line short"></div><div class="skel skel-line"></div><div class="skel skel-line mid"></div></div></div>';
+            }).join('') + '</div>')
+      : (!list.length
       ? '<div class="empty-box"><strong style="color:var(--ink);">По заданным условиям записей нет</strong><div style="margin-top:6px;">Сбросьте фильтры или выберите другой раздел.</div></div>'
       : (prefs.view === 'table'
           ? '<div class="registry">' +
@@ -790,7 +815,7 @@
                   '</div>' +
                 '</article>'
               );
-            }).join('') + '</div>');
+            }).join('') + '</div>'));
 
     root.innerHTML =
       heroHtml + rubricatorHtml + spotlightHtml +
@@ -1012,12 +1037,16 @@
           '</button>' +
         '</div>' +
         (topIds.length
-          ? '<div><div class="block-label">Порядок работ в «Топ сезона»</div><div style="display:flex;flex-direction:column;gap:8px;">' +
+          ? '<div><div class="block-label">Порядок работ в «Топ сезона» (можно перетаскивать мышью или кнопками)</div><div id="top-dnd-list" style="display:flex;flex-direction:column;gap:8px;">' +
               topIds.map(function (tid, idx) {
                 const ti = D.getItem(tid);
                 if (!ti) return '';
-                return '<div class="top-pick-row">' +
-                  '<span><span class="mono" style="color:var(--accent);margin-right:8px;">0' + (idx + 1) + '</span><strong>' + D.escapeHtml(ti.title) + '</strong> <span style="font-size:12px;color:var(--ink-3);">— ' + D.escapeHtml(ti.author) + '</span></span>' +
+                return '<div class="top-pick-row" draggable="true" data-top-drag="' + D.escapeHtml(tid) + '">' +
+                  '<span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">' +
+                    '<span class="drag-handle" title="Перетащить для изменения порядка">' + V.icon('grip', 14) + '</span>' +
+                    '<span class="mono" style="color:var(--accent);">0' + (idx + 1) + '</span>' +
+                    '<strong>' + D.escapeHtml(ti.title) + '</strong> <span style="font-size:12px;color:var(--ink-3);">— ' + D.escapeHtml(ti.author) + '</span>' +
+                  '</span>' +
                   '<div style="display:flex;gap:6px;">' +
                     '<button type="button" class="btn-icon" data-top-mv="' + tid + '|-1"' + (idx === 0 ? ' disabled' : '') + '>' + V.icon('arrowUp', 13) + '</button>' +
                     '<button type="button" class="btn-icon" data-top-mv="' + tid + '|1"' + (idx === topIds.length - 1 ? ' disabled' : '') + '>' + V.icon('arrowDown', 13) + '</button>' +
@@ -1081,7 +1110,11 @@
     root.querySelectorAll('[data-mt]').forEach(function (b) { b.onclick = function () { ui.modTab = b.getAttribute('data-mt'); render(); }; });
     root.querySelectorAll('[data-nf]').forEach(function (b) { b.onclick = function () { ui.notifFilter = b.getAttribute('data-nf'); render(); }; });
     const ra = root.querySelector('#nf-read-all');
-    if (ra) ra.onclick = function () { D.markAllNotifsRead(); toast('Все уведомления отмечены прочитанными'); };
+    if (ra) ra.onclick = function () {
+      D.markAllNotifsRead();
+      if (isApiActive()) window.ArchiveApi.readAllNotifs().catch(function () {});
+      toast('Все уведомления отмечены прочитанными');
+    };
     root.querySelectorAll('[data-n-read]').forEach(function (b) { b.onclick = function () { D.markNotifRead(b.getAttribute('data-n-read')); }; });
     root.querySelectorAll('[data-n-item]').forEach(function (b) {
       b.onclick = function () { D.markNotifRead(b.getAttribute('data-nid')); openDossier(b.getAttribute('data-n-item')); };
@@ -1091,16 +1124,34 @@
     });
     root.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { openDossier(b.getAttribute('data-open')); }; });
     root.querySelectorAll('[data-approve]').forEach(function (b) {
-      b.onclick = function () { D.moderateItem(b.getAttribute('data-approve'), 'published', 90, 'Одобрено к публикации модератором.'); toast('Работа утверждена и опубликована'); };
+      b.onclick = function () {
+        const id = b.getAttribute('data-approve');
+        D.moderateItem(id, 'published', 90, 'Одобрено к публикации модератором.');
+        if (isApiActive()) window.ArchiveApi.moderateItem(id, { stage: 'published', score: 90, reviewNote: 'Одобрено к публикации модератором.' }).catch(function (err) { toast(err.message); });
+        toast('Работа утверждена и опубликована');
+      };
     });
     root.querySelectorAll('[data-revise]').forEach(function (b) {
-      b.onclick = function () { D.moderateItem(b.getAttribute('data-revise'), 'revision', '', 'Пожалуйста, уточните материалы и отправьте повторно.'); toast('Возвращено на доработку'); };
+      b.onclick = function () {
+        const id = b.getAttribute('data-revise');
+        D.moderateItem(id, 'revision', '', 'Пожалуйста, уточните материалы и отправьте повторно.');
+        if (isApiActive()) window.ArchiveApi.moderateItem(id, { stage: 'revision', score: null, reviewNote: 'Пожалуйста, уточните материалы и отправьте повторно.' }).catch(function (err) { toast(err.message); });
+        toast('Возвращено на доработку');
+      };
     });
     root.querySelectorAll('[data-u-approve]').forEach(function (b) {
-      b.onclick = function () { D.updateUser(b.getAttribute('data-u-approve'), { approved: true }); toast('Участник утверждён'); };
+      b.onclick = function () {
+        const id = b.getAttribute('data-u-approve');
+        D.updateUser(id, { approved: true });
+        if (isApiActive()) window.ArchiveApi.updateUser(id, { approved: true }).catch(function (err) { toast(err.message); });
+        toast('Участник утверждён');
+      };
     });
     const mCsv = root.querySelector('#mod-export-csv');
-    if (mCsv) mCsv.onclick = function () { downloadCsv(D.getItems(), 'archive-registry.csv'); };
+    if (mCsv) mCsv.onclick = function () {
+      if (isApiActive()) { window.open('/api/moderator/export.csv', '_blank'); return; }
+      downloadCsv(D.getItems(), 'archive-registry.csv');
+    };
     const rPub = root.querySelector('#res-toggle-pub');
     if (rPub) rPub.onclick = function () {
       const cur = D.getSettings().resultsPublished;
@@ -1109,12 +1160,14 @@
         return;
       }
       D.setResultsPublished(!cur);
+      persistResultsApi();
       toast(!cur ? 'Итоги опубликованы на главной странице' : 'Итоги скрыты с главной');
     };
     root.querySelectorAll('[data-set-best]').forEach(function (b) {
       b.onclick = function () {
         const id = b.getAttribute('data-set-best');
         D.setBestItem(D.getSettings().bestItemId === id ? null : id);
+        persistResultsApi();
         toast('Выбор лучшей работы обновлён');
       };
     });
@@ -1122,14 +1175,24 @@
       b.onclick = function () {
         const ok = D.toggleTopItem(b.getAttribute('data-top-tog'));
         if (!ok) toast('В топе может быть не более 6 работ');
+        else persistResultsApi();
       };
     });
     root.querySelectorAll('[data-top-mv]').forEach(function (b) {
       b.onclick = function () {
         const parts = b.getAttribute('data-top-mv').split('|');
         D.moveTopItem(parts[0], Number(parts[1]));
+        persistResultsApi();
       };
     });
+    const topDndList = root.querySelector('#top-dnd-list');
+    if (topDndList) {
+      bindDragReorder(topDndList, '[data-top-drag]', 'data-top-drag', function (ids) {
+        D.setTopOrder(ids);
+        persistResultsApi();
+        toast('Порядок в «Топ сезона» обновлён');
+      });
+    }
   }
 
   /* ================= RULES WORKSPACE ================= */
@@ -1177,12 +1240,13 @@
           '<input id="ag-short" class="field" style="width:180px;" placeholder="Короткое имя">' +
           '<button type="submit" class="btn btn-solid">' + V.icon('plus', 14) + '<span>Добавить группу</span></button>' +
         '</form>' +
-        '<div style="display:flex;flex-direction:column;gap:14px;">' +
+        '<div id="adm-groups-dnd" style="display:flex;flex-direction:column;gap:14px;">' +
           groups.map(function (g, idx) {
             return (
-              '<div class="admin-group-card">' +
+              '<div class="admin-group-card" draggable="true" data-group-drag="' + D.escapeHtml(g.id) + '">' +
                 '<div class="admin-group-head">' +
                   '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">' +
+                    '<span class="drag-handle" title="Перетащить для изменения порядка">' + V.icon('grip', 14) + '</span>' +
                     '<span class="mono" style="font-size:12px;color:var(--accent);">' + g.num + '</span>' +
                     '<strong style="font-family:\'Lora\',serif;font-size:18px;">' + D.escapeHtml(g.name) + '</strong>' +
                     '<span style="font-size:12px;color:var(--ink-3);">(' + D.plural(D.countGroup(g.id), 'запись', 'записи', 'записей') + ')</span>' +
@@ -1322,27 +1386,73 @@
     const agForm = root.querySelector('#adm-add-group');
     if (agForm) agForm.onsubmit = function (e) {
       e.preventDefault();
-      D.addGroup(root.querySelector('#ag-name').value, root.querySelector('#ag-short').value);
+      const name = root.querySelector('#ag-name').value.trim();
+      const shortName = root.querySelector('#ag-short').value.trim();
+      if (isApiActive()) {
+        window.ArchiveApi.addGroup(name, shortName).then(function () {
+          toast('Группа добавлена');
+          syncApiAdmin();
+        }).catch(function (err) { toast(err.message); });
+        return;
+      }
+      D.addGroup(name, shortName);
       toast('Группа добавлена');
     };
-    root.querySelectorAll('[data-g-up]').forEach(function (b) { b.onclick = function () { D.moveGroup(b.getAttribute('data-g-up'), -1); }; });
-    root.querySelectorAll('[data-g-dn]').forEach(function (b) { b.onclick = function () { D.moveGroup(b.getAttribute('data-g-dn'), 1); }; });
+    const gDnd = root.querySelector('#adm-groups-dnd');
+    if (gDnd) {
+      bindDragReorder(gDnd, '[data-group-drag]', 'data-group-drag', function (ids) {
+        D.reorderGroups(ids);
+        if (isApiActive()) {
+          window.ArchiveApi.reorderGroups(ids).catch(function (err) { toast(err.message); });
+        }
+        toast('Порядок групп обновлён');
+      });
+    }
+    root.querySelectorAll('[data-g-up]').forEach(function (b) {
+      b.onclick = function () {
+        D.moveGroup(b.getAttribute('data-g-up'), -1);
+        if (isApiActive()) window.ArchiveApi.reorderGroups(D.getGroups().map(function (x) { return x.id; })).catch(function () {});
+      };
+    });
+    root.querySelectorAll('[data-g-dn]').forEach(function (b) {
+      b.onclick = function () {
+        D.moveGroup(b.getAttribute('data-g-dn'), 1);
+        if (isApiActive()) window.ArchiveApi.reorderGroups(D.getGroups().map(function (x) { return x.id; })).catch(function () {});
+      };
+    });
     root.querySelectorAll('[data-g-ren]').forEach(function (b) {
       b.onclick = function () {
         const g = D.getGroup(b.getAttribute('data-g-ren'));
         const next = prompt('Новое название группы:', g.name);
-        if (next && next.trim()) { D.renameGroup(g.id, next.trim(), next.trim().slice(0, 18)); toast('Группа переименована'); }
+        if (next && next.trim()) {
+          const shortName = next.trim().slice(0, 18);
+          if (isApiActive()) {
+            window.ArchiveApi.renameGroup(g.id, next.trim(), shortName).then(function () { toast('Группа переименована'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+            return;
+          }
+          D.renameGroup(g.id, next.trim(), shortName);
+          toast('Группа переименована');
+        }
       };
     });
     root.querySelectorAll('[data-g-del]').forEach(function (b) {
       b.onclick = function () {
-        if (!D.deleteGroup(b.getAttribute('data-g-del'))) toast('Нельзя удалить последнюю группу');
+        const gid = b.getAttribute('data-g-del');
+        if (isApiActive()) {
+          window.ArchiveApi.deleteGroup(gid).then(function () { toast('Группа удалена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+          return;
+        }
+        if (!D.deleteGroup(gid)) toast('Нельзя удалить последнюю группу');
         else toast('Группа удалена');
       };
     });
     root.querySelectorAll('[data-sg-del]').forEach(function (b) {
       b.onclick = function () {
         const pair = b.getAttribute('data-sg-del').split('|');
+        if (isApiActive()) {
+          window.ArchiveApi.deleteSubgroup(pair[1]).then(function () { toast('Подгруппа удалена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+          return;
+        }
         if (!D.deleteSubgroup(pair[0], pair[1])) toast('В группе должна оставаться минимум одна подгруппа');
         else toast('Подгруппа удалена');
       };
@@ -1351,7 +1461,14 @@
       f.onsubmit = function (e) {
         e.preventDefault();
         const inp = f.querySelector('input');
-        if (inp.value.trim()) { D.addSubgroup(f.getAttribute('data-sg-form'), inp.value); toast('Подгруппа добавлена'); }
+        if (!inp.value.trim()) return;
+        const gid = f.getAttribute('data-sg-form');
+        if (isApiActive()) {
+          window.ArchiveApi.addSubgroup(gid, inp.value.trim()).then(function () { toast('Подгруппа добавлена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+          return;
+        }
+        D.addSubgroup(gid, inp.value);
+        toast('Подгруппа добавлена');
       };
     });
 
@@ -1363,7 +1480,12 @@
     root.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { openForm(b.getAttribute('data-edit')); }; });
     root.querySelectorAll('[data-del-item]').forEach(function (b) {
       b.onclick = function () {
-        const orphans = D.deleteItem(b.getAttribute('data-del-item'));
+        const id = b.getAttribute('data-del-item');
+        if (isApiActive()) {
+          window.ArchiveApi.deleteItem(id).then(function () { toast('Запись и её файлы удалены'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+          return;
+        }
+        const orphans = D.deleteItem(id);
         S.removeFiles(orphans);
         toast('Запись и её файлы удалены');
       };
@@ -1372,33 +1494,62 @@
     const auForm = root.querySelector('#adm-add-user');
     if (auForm) auForm.onsubmit = function (e) {
       e.preventDefault();
-      const res = D.createUserByAdmin({
-        name: root.querySelector('#au-name').value,
-        login: root.querySelector('#au-login').value,
+      const userData = {
+        name: root.querySelector('#au-name').value.trim(),
+        login: root.querySelector('#au-login').value.trim(),
+        password: root.querySelector('#au-pass').value,
         pass: root.querySelector('#au-pass').value,
-        unit: root.querySelector('#au-unit').value,
+        unit: root.querySelector('#au-unit').value.trim(),
         role: root.querySelector('#au-role').value
-      });
+      };
+      if (isApiActive()) {
+        window.ArchiveApi.createUser(userData).then(function () { toast('Аккаунт создан'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+        return;
+      }
+      const res = D.createUserByAdmin(userData);
       if (!res.ok) toast(res.error);
       else toast('Аккаунт создан');
     };
     root.querySelectorAll('[data-u-role]').forEach(function (sel) {
-      sel.onchange = function () { D.updateUser(sel.getAttribute('data-u-role'), { role: sel.value }); toast('Роль обновлена'); };
+      sel.onchange = function () {
+        const id = sel.getAttribute('data-u-role');
+        if (isApiActive()) {
+          window.ArchiveApi.updateUser(id, { role: sel.value }).then(function () { toast('Роль обновлена'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+          return;
+        }
+        D.updateUser(id, { role: sel.value });
+        toast('Роль обновлена');
+      };
     });
     root.querySelectorAll('[data-u-toggle]').forEach(function (b) {
       b.onclick = function () {
-        const u = D.getUsers().find(function (x) { return x.id === b.getAttribute('data-u-toggle'); });
-        if (u) { D.updateUser(u.id, { approved: !u.approved }); toast(u.approved ? 'Подтверждение снято' : 'Участник утверждён'); }
+        const id = b.getAttribute('data-u-toggle');
+        const u = D.getUsers().find(function (x) { return x.id === id; });
+        if (!u) return;
+        if (isApiActive()) {
+          window.ArchiveApi.updateUser(id, { approved: !u.approved }).then(function () { toast(u.approved ? 'Подтверждение снято' : 'Участник утверждён'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+          return;
+        }
+        D.updateUser(u.id, { approved: !u.approved });
+        toast(u.approved ? 'Подтверждение снято' : 'Участник утверждён');
       };
     });
     root.querySelectorAll('[data-u-del]').forEach(function (b) {
-      b.onclick = function () { D.deleteUser(b.getAttribute('data-u-del')); toast('Аккаунт удалён'); };
+      b.onclick = function () {
+        const id = b.getAttribute('data-u-del');
+        if (isApiActive()) {
+          window.ArchiveApi.deleteUser(id).then(function () { toast('Аккаунт удалён'); syncApiAdmin(); }).catch(function (err) { toast(err.message); });
+          return;
+        }
+        D.deleteUser(id);
+        toast('Аккаунт удалён');
+      };
     });
 
     const sf = root.querySelector('#adm-settings-form');
     if (sf) sf.onsubmit = function (e) {
       e.preventDefault();
-      D.updateSettings({
+      const patch = {
         siteTitle: root.querySelector('#as-title').value.trim() || 'Архив',
         eyebrow: root.querySelector('#as-eyebrow').value.trim(),
         heroTitle: root.querySelector('#as-hero-title').value.trim(),
@@ -1409,7 +1560,12 @@
         allowSubmissions: root.querySelector('#as-sub').checked,
         allowRegistration: root.querySelector('#as-reg').checked,
         pdConsentText: root.querySelector('#as-pd-text').value.trim()
-      });
+      };
+      if (isApiActive()) {
+        window.ArchiveApi.saveSettings(patch).then(function () { toast('Настройки сайта сохранены'); syncApiBootstrap(); }).catch(function (err) { toast(err.message); });
+        return;
+      }
+      D.updateSettings(patch);
       toast('Настройки сайта сохранены');
     };
     const hp = root.querySelector('#as-hero-pick');
@@ -1589,6 +1745,7 @@
         '<div class="dialog-foot">' +
           '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
             '<button type="button" class="btn" id="d-share">' + V.icon('share', 14) + '<span>Ссылка</span></button>' +
+            '<button type="button" class="btn" id="d-print">' + V.icon('printer', 14) + '<span>Печать / PDF</span></button>' +
             (canEd ? '<button type="button" class="btn" id="d-edit">' + V.icon('edit', 14) + '<span>Редактировать</span></button>' : '') +
             (canEd && it.stage === 'draft' ? '<button type="button" class="btn btn-solid" id="d-send">' + V.icon('send', 14) + '<span>На проверку</span></button>' : '') +
             (D.isAdmin() ? '<button type="button" class="btn btn-danger" id="d-del">' + V.icon('trash', 14) + '<span>Удалить</span></button>' : '') +
@@ -1728,6 +1885,8 @@
           navigator.clipboard.writeText(url).then(function () { toast('Ссылка скопирована'); }).catch(function () { toast('Индекс: ' + it.code); });
         } else toast('Индекс: ' + it.code);
       };
+      const prBtn = overlay.querySelector('#d-print');
+      if (prBtn) prBtn.onclick = function () { printDossier(curItem); };
 
       const ed = overlay.querySelector('#d-edit');
       if (ed) ed.onclick = function () { openForm(it.id); };
@@ -1739,10 +1898,22 @@
           openForm(it.id);
           return;
         }
+        if (isApiActive()) {
+          window.ArchiveApi.updateItem(it.id, { stage: 'review' }).then(function () {
+            toast('Отправлено на проверку'); closeModal(); syncApiBootstrap();
+          }).catch(function (err) { toast(err.message); });
+          return;
+        }
         D.saveItem({ id: it.id, stage: 'review' }); toast('Отправлено на проверку'); closeModal();
       };
       const dl = overlay.querySelector('#d-del');
       if (dl) dl.onclick = function () {
+        if (isApiActive()) {
+          window.ArchiveApi.deleteItem(it.id).then(function () {
+            toast('Запись и её файлы удалены'); closeModal(true); syncApiBootstrap();
+          }).catch(function (err) { toast(err.message); });
+          return;
+        }
         const orphans = D.deleteItem(it.id);
         S.removeFiles(orphans);
         toast('Запись и её файлы удалены');
@@ -1750,7 +1921,24 @@
       };
       const ms = overlay.querySelector('#m-save');
       if (ms) ms.onclick = function () {
-        D.moderateItem(it.id, overlay.querySelector('#m-stage').value, overlay.querySelector('#m-score').value, overlay.querySelector('#m-note').value.trim(), overlay.querySelector('#m-feat').checked);
+        const nextSt = overlay.querySelector('#m-stage').value;
+        const nextSc = overlay.querySelector('#m-score').value;
+        const nextNt = overlay.querySelector('#m-note').value.trim();
+        const isFt = overlay.querySelector('#m-feat').checked;
+        if (isApiActive()) {
+          window.ArchiveApi.moderateItem(it.id, {
+            stage: nextSt,
+            score: nextSc === '' ? null : Number(nextSc),
+            reviewNote: nextNt
+          }).then(function () {
+            D.moderateItem(it.id, nextSt, nextSc, nextNt, isFt);
+            persistResultsApi();
+            toast('Решение сохранено');
+            closeModal();
+          }).catch(function (err) { toast(err.message); });
+          return;
+        }
+        D.moderateItem(it.id, nextSt, nextSc, nextNt, isFt);
         toast('Решение сохранено');
         closeModal();
       };
@@ -2045,6 +2233,16 @@
       };
       // the first consent is kept, later saves do not overwrite its date
       if (consentBox && consentBox.checked) payload.pdConsentAt = (existing && existing.pdConsentAt) || stampNow();
+      if (isApiActive()) {
+        const apiPayload = Object.assign({}, payload, { pdConsentAccepted: Boolean(consentBox && consentBox.checked) });
+        const req = existing ? window.ArchiveApi.updateItem(existing.id, apiPayload) : window.ArchiveApi.createItem(apiPayload);
+        req.then(function () {
+          toast(nextStage === 'published' ? 'Опубликовано в архиве' : (nextStage === 'review' ? 'Отправлено — модератор получил уведомление' : 'Черновик сохранён'));
+          closeModal(true);
+          syncApiBootstrap();
+        }).catch(function (err) { toast(err.message); });
+        return;
+      }
       D.saveItem(payload);
       if (deferredRemoveIds.length) S.removeFiles(deferredRemoveIds);
       toast(nextStage === 'published' ? 'Опубликовано в архиве' : (nextStage === 'review' ? 'Отправлено — модератор получил уведомление' : 'Черновик сохранён'));
@@ -2112,7 +2310,23 @@
       const lf = overlay.querySelector('#login-form');
       if (lf) lf.onsubmit = function (e) {
         e.preventDefault();
-        const res = D.login(overlay.querySelector('#l-user').value, overlay.querySelector('#l-pass').value);
+        const uVal = overlay.querySelector('#l-user').value;
+        const pVal = overlay.querySelector('#l-pass').value;
+        if (isApiActive()) {
+          window.ArchiveApi.login(uVal, pVal).then(function (res) {
+            D.hydrateFromApi({ user: res.user });
+            closeModal();
+            toast('Вы вошли как ' + D.ROLE_LABELS[res.user.role]);
+            if (res.user.role === 'admin') { syncApiAdmin(); goWorkspace('admin', 'groups'); }
+            else if (res.user.role === 'moderator') { syncApiModerator(); goWorkspace('moderator', 'notifs'); }
+            else { syncApiBootstrap(); goWorkspace('my'); }
+          }).catch(function (err) {
+            const er = overlay.querySelector('#l-err');
+            er.textContent = err.message; er.style.display = 'block';
+          });
+          return;
+        }
+        const res = D.login(uVal, pVal);
         if (!res.ok) {
           const er = overlay.querySelector('#l-err');
           er.textContent = res.error; er.style.display = 'block';
@@ -2128,13 +2342,27 @@
       const rf = overlay.querySelector('#reg-form');
       if (rf) rf.onsubmit = function (e) {
         e.preventDefault();
-        const res = D.registerParticipant({
-          name: overlay.querySelector('#r-name').value,
-          login: overlay.querySelector('#r-login').value,
+        const rPayload = {
+          name: overlay.querySelector('#r-name').value.trim(),
+          login: overlay.querySelector('#r-login').value.trim(),
+          password: overlay.querySelector('#r-pass').value,
           pass: overlay.querySelector('#r-pass').value,
-          email: overlay.querySelector('#r-email').value,
-          unit: overlay.querySelector('#r-unit').value
-        });
+          email: overlay.querySelector('#r-email').value.trim(),
+          unit: overlay.querySelector('#r-unit').value.trim()
+        };
+        if (isApiActive()) {
+          window.ArchiveApi.register(rPayload).then(function (res) {
+            D.hydrateFromApi({ user: res.user });
+            closeModal();
+            toast('Заявка на регистрацию отправлена модератору');
+            goWorkspace('my');
+          }).catch(function (err) {
+            const er = overlay.querySelector('#r-err');
+            er.textContent = err.message; er.style.display = 'block';
+          });
+          return;
+        }
+        const res = D.registerParticipant(rPayload);
         if (!res.ok) {
           const er = overlay.querySelector('#r-err');
           er.textContent = res.error; er.style.display = 'block';
@@ -2197,6 +2425,316 @@
     overlay.querySelector('#sp-mot').onchange = function (e) { D.setPref('reducedMotion', e.target.checked); };
   }
 
+  function isApiActive() {
+    return Boolean(window.ArchiveApi && window.ArchiveApi.isApi());
+  }
+
+  function persistResultsApi() {
+    if (!isApiActive()) return;
+    const s = D.getSettings();
+    window.ArchiveApi.saveResults({
+      resultsPublished: Boolean(s.resultsPublished),
+      bestItemId: s.bestItemId || null,
+      topItemIds: Array.isArray(s.topItemIds) ? s.topItemIds : []
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  async function syncApiBootstrap() {
+    if (!isApiActive()) return;
+    D.setLoading(true);
+    try {
+      const [boot, meRes] = await Promise.all([
+        window.ArchiveApi.bootstrap(),
+        window.ArchiveApi.me().catch(function () { return { user: null }; })
+      ]);
+      D.hydrateFromApi({
+        settings: boot.settings,
+        groups: boot.groups,
+        items: boot.items,
+        user: meRes ? meRes.user : null
+      });
+      if (meRes && meRes.user) {
+        if (meRes.user.role === 'admin') await syncApiAdmin();
+        else if (meRes.user.role === 'moderator') await syncApiModerator();
+      }
+    } catch (err) {
+      toast('Не удалось загрузить данные с сервера');
+    } finally {
+      D.setLoading(false);
+    }
+  }
+
+  async function syncApiModerator() {
+    if (!isApiActive() || !D.isModerator()) return;
+    try {
+      const ov = await window.ArchiveApi.moderatorOverview();
+      D.hydrateFromApi({ notifications: ov.notifications });
+    } catch (err) {}
+  }
+
+  async function syncApiAdmin() {
+    if (!isApiActive() || !D.isAdmin()) return;
+    try {
+      const ov = await window.ArchiveApi.adminOverview();
+      D.hydrateFromApi({
+        settings: ov.settings,
+        groups: ov.groups,
+        items: ov.items,
+        users: ov.users,
+        audit: ov.audit
+      });
+    } catch (err) {}
+  }
+
+  function updateTabIndicators(scope) {
+    (scope || document).querySelectorAll('.tabs-line').forEach(function (bar) {
+      const active = bar.querySelector('.tab-btn.active');
+      if (!active) return;
+      bar.classList.add('has-indicator');
+      let ind = bar.querySelector('.tab-indicator');
+      if (!ind) {
+        ind = document.createElement('span');
+        ind.className = 'tab-indicator';
+        ind.setAttribute('aria-hidden', 'true');
+        bar.appendChild(ind);
+      }
+      ind.style.width = active.offsetWidth + 'px';
+      ind.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+    });
+  }
+
+  function bindDragReorder(container, rowSelector, idAttr, onReorder) {
+    let draggedEl = null;
+    function rows() { return Array.prototype.slice.call(container.querySelectorAll(rowSelector)); }
+    rows().forEach(function (row) {
+      row.addEventListener('dragstart', function (e) {
+        draggedEl = row;
+        row.classList.add('is-dragging');
+        if (e.dataTransfer) {
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', row.getAttribute(idAttr) || '');
+        }
+      });
+      row.addEventListener('dragend', function () {
+        rows().forEach(function (r) { r.classList.remove('is-dragging', 'is-drop-target'); });
+        draggedEl = null;
+      });
+      row.addEventListener('dragover', function (e) {
+        if (!draggedEl || draggedEl === row) return;
+        e.preventDefault();
+        rows().forEach(function (r) { r.classList.remove('is-drop-target'); });
+        row.classList.add('is-drop-target');
+      });
+      row.addEventListener('dragleave', function () {
+        row.classList.remove('is-drop-target');
+      });
+      row.addEventListener('drop', function (e) {
+        e.preventDefault();
+        if (!draggedEl || draggedEl === row) return;
+        const all = rows();
+        const fromIdx = all.indexOf(draggedEl);
+        const toIdx = all.indexOf(row);
+        if (fromIdx === -1 || toIdx === -1) return;
+        if (fromIdx < toIdx) container.insertBefore(draggedEl, row.nextSibling);
+        else container.insertBefore(draggedEl, row);
+        const nextIds = rows().map(function (r) { return r.getAttribute(idAttr); }).filter(Boolean);
+        onReorder(nextIds);
+      });
+    });
+  }
+
+  function printDossier(it) {
+    if (!it) return;
+    const s = D.getSettings();
+    const g = D.getGroup(it.group);
+    const sg = D.getSubgroup(it.group, it.subgroup);
+    const st = D.getStage(it.stage);
+    const canonical = location.href.split('#')[0] + '#item=' + encodeURIComponent(it.code);
+    let sheet = document.getElementById('print-sheet');
+    if (!sheet) {
+      sheet = document.createElement('section');
+      sheet.id = 'print-sheet';
+      document.body.appendChild(sheet);
+    }
+    sheet.innerHTML =
+      '<div class="ps-head">' +
+        '<span class="ps-brand">' + D.escapeHtml(s.siteTitle || 'Реестротека') + '.</span>' +
+        '<span class="ps-kicker">Выписка из реестра · № ' + D.escapeHtml(it.code) + '</span>' +
+      '</div>' +
+      '<div class="ps-kicker">' + D.escapeHtml(g.name + ' / ' + sg.name) + ' · ' + D.escapeHtml(st.label) + '</div>' +
+      '<h1 class="ps-title">' + D.escapeHtml(it.title) + '</h1>' +
+      '<div class="ps-sub">' + D.escapeHtml(it.nomination || '') + ' · ' + D.escapeHtml(it.year || '') + '</div>' +
+      '<div class="ps-grid">' +
+        '<div class="ps-cell"><div class="ps-lbl">Автор(ы)</div><div class="ps-val">' + D.escapeHtml(it.author || '—') + '</div></div>' +
+        '<div class="ps-cell"><div class="ps-lbl">Подразделение</div><div class="ps-val">' + D.escapeHtml(it.unit || '—') + '</div></div>' +
+        '<div class="ps-cell"><div class="ps-lbl">Руководитель</div><div class="ps-val">' + D.escapeHtml(it.mentor || '—') + '</div></div>' +
+        '<div class="ps-cell"><div class="ps-lbl">Дата обновления</div><div class="ps-val">' + D.escapeHtml(it.updatedAt || '—') + '</div></div>' +
+      '</div>' +
+      '<div class="ps-section"><h4>Краткое описание</h4><p>' + D.escapeHtml(it.summary || '') + '</p></div>' +
+      ((it.description && it.description !== it.summary)
+        ? '<div class="ps-section"><h4>Подробное описание</h4><p>' + D.escapeHtml(it.description) + '</p></div>'
+        : '') +
+      ((it.score != null || it.reviewNote)
+        ? '<div class="ps-section"><h4>Заключение комиссии' + (it.score != null ? ' (' + it.score + ' / 100)' : '') + '</h4><p>' + D.escapeHtml(it.reviewNote || '') + '</p></div>'
+        : '') +
+      '<div class="ps-foot">' +
+        '<span>Ссылка: ' + D.escapeHtml(canonical) + '</span>' +
+        '<span>Сформировано: ' + new Date().toISOString().slice(0, 10) + '</span>' +
+      '</div>';
+
+    document.body.classList.add('is-printing-dossier');
+    const cleanup = function () {
+      document.body.classList.remove('is-printing-dossier');
+      window.removeEventListener('afterprint', cleanup);
+    };
+    window.addEventListener('afterprint', cleanup);
+    setTimeout(function () { window.print(); }, 40);
+  }
+
+  let cmdOverlay = null;
+  function closeCommandPalette() {
+    if (!cmdOverlay) return;
+    cmdOverlay.classList.remove('open');
+  }
+
+  function openCommandPalette() {
+    if (!cmdOverlay) {
+      cmdOverlay = document.createElement('div');
+      cmdOverlay.className = 'cmd-overlay';
+      cmdOverlay.setAttribute('role', 'dialog');
+      cmdOverlay.setAttribute('aria-modal', 'true');
+      cmdOverlay.setAttribute('aria-label', 'Быстрый поиск и команды');
+      cmdOverlay.innerHTML =
+        '<div class="cmd-panel">' +
+          '<div class="cmd-head">' +
+            V.icon('search', 16) +
+            '<input type="text" class="cmd-input" id="cmd-input" placeholder="Поиск по работам, разделам и командам..." autocomplete="off">' +
+            '<button type="button" class="btn sm" id="cmd-esc">Esc</button>' +
+          '</div>' +
+          '<div class="cmd-list" id="cmd-list"></div>' +
+          '<div class="cmd-foot">' +
+            '<span>Стрелки — выбор · Enter — открыть</span>' +
+            '<span>Ctrl+K / Esc</span>' +
+          '</div>' +
+        '</div>';
+      cmdOverlay.addEventListener('click', function (e) { if (e.target === cmdOverlay) closeCommandPalette(); });
+      cmdOverlay.querySelector('#cmd-esc').onclick = closeCommandPalette;
+      document.body.appendChild(cmdOverlay);
+    }
+
+    const input = cmdOverlay.querySelector('#cmd-input');
+    const listEl = cmdOverlay.querySelector('#cmd-list');
+    let entries = [];
+    let activeIdx = 0;
+
+    function buildEntries(query) {
+      const q = (query || '').trim().toLowerCase();
+      const out = [];
+
+      const items = D.visibleItems().filter(function (it) {
+        if (!q) return true;
+        return (it.code + ' ' + it.title + ' ' + it.author).toLowerCase().indexOf(q) !== -1;
+      }).slice(0, q ? 8 : 5);
+      items.forEach(function (it) {
+        out.push({
+          group: 'Работы в реестре',
+          icon: 'file',
+          title: it.title,
+          meta: '№ ' + it.code,
+          run: function () { openDossier(it.id); }
+        });
+      });
+
+      const groups = D.getGroups();
+      groups.forEach(function (g) {
+        if (!q || g.name.toLowerCase().indexOf(q) !== -1 || g.short.toLowerCase().indexOf(q) !== -1) {
+          out.push({
+            group: 'Разделы',
+            icon: g.icon || 'folder',
+            title: g.name,
+            meta: D.countGroup(g.id) + ' шт.',
+            run: function () { goCatalog(g.id, 'all', true); }
+          });
+        }
+      });
+
+      const user = D.getCurrentUser();
+      const prefs = D.getPrefs();
+      const actions = [
+        { title: 'Все записи (главная)', icon: 'folder', meta: 'Каталог', run: function () { goCatalog('all', 'all', false); } },
+        { title: 'Правила подачи', icon: 'book', meta: 'Раздел', run: function () { goWorkspace('rules'); } },
+        { title: 'Подать работу', icon: 'plus', meta: 'Форма', run: function () { if (!D.getCurrentUser()) openAuth('login'); else openForm(); } },
+        { title: 'Настройки интерфейса', icon: 'settings', meta: 'Диалог', run: function () { openSettings(); } },
+        { title: prefs.theme === 'dark' ? 'Включить светлую тему' : 'Включить тёмную тему', icon: prefs.theme === 'dark' ? 'sun' : 'moon', meta: 'Тема', run: function () { D.setPref('theme', prefs.theme === 'dark' ? 'light' : 'dark'); } },
+        { title: prefs.reducedMotion ? 'Включить анимации' : 'Упрощённый режим (без анимаций)', icon: 'layers', meta: 'Режим', run: function () { D.setPref('reducedMotion', !prefs.reducedMotion); toast(D.getPrefs().reducedMotion ? 'Упрощённый режим включён' : 'Анимации включены'); } }
+      ];
+      if (D.isModerator()) actions.push({ title: 'Кабинет модератора', icon: 'bell', meta: 'Кабинет', run: function () { goWorkspace('moderator', 'notifs'); } });
+      if (D.isAdmin()) actions.push({ title: 'Панель администратора', icon: 'shield', meta: 'Кабинет', run: function () { goWorkspace('admin', 'groups'); } });
+      if (user) {
+        actions.push({ title: 'Мои работы', icon: 'user', meta: 'Кабинет', run: function () { goWorkspace('my'); } });
+        actions.push({ title: 'Выйти из аккаунта', icon: 'logOut', meta: user.name, run: function () { ui.workspace = 'catalog'; D.logout(); toast('Вы вышли из аккаунта'); } });
+      } else {
+        actions.push({ title: 'Войти в аккаунт', icon: 'logIn', meta: 'Авторизация', run: function () { openAuth('login'); } });
+      }
+
+      actions.forEach(function (a) {
+        if (!q || a.title.toLowerCase().indexOf(q) !== -1 || a.meta.toLowerCase().indexOf(q) !== -1) {
+          out.push(Object.assign({ group: 'Действия' }, a));
+        }
+      });
+      return out;
+    }
+
+    function paint() {
+      entries = buildEntries(input.value);
+      if (activeIdx >= entries.length) activeIdx = Math.max(0, entries.length - 1);
+      if (!entries.length) {
+        listEl.innerHTML = '<div class="cmd-empty">Ничего не найдено по запросу «' + D.escapeHtml(input.value) + '»</div>';
+        return;
+      }
+      let lastGroup = '';
+      listEl.innerHTML = entries.map(function (item, idx) {
+        const hdr = item.group !== lastGroup
+          ? '<div class="cmd-group-lbl">' + D.escapeHtml(item.group) + '</div>'
+          : '';
+        lastGroup = item.group;
+        return hdr +
+          '<button type="button" class="cmd-item' + (idx === activeIdx ? ' active' : '') + '" data-cmd-idx="' + idx + '">' +
+            '<span class="cmd-item-left">' + V.icon(item.icon, 14) + '<span class="cmd-item-title">' + D.escapeHtml(item.title) + '</span></span>' +
+            '<span class="cmd-item-meta">' + D.escapeHtml(item.meta) + '</span>' +
+          '</button>';
+      }).join('');
+      listEl.querySelectorAll('[data-cmd-idx]').forEach(function (b) {
+        b.onclick = function () {
+          const i = Number(b.getAttribute('data-cmd-idx'));
+          const target = entries[i];
+          closeCommandPalette();
+          if (target) target.run();
+        };
+      });
+      const activeEl = listEl.querySelector('.cmd-item.active');
+      if (activeEl && activeEl.scrollIntoView) activeEl.scrollIntoView({ block: 'nearest' });
+    }
+
+    input.value = '';
+    activeIdx = 0;
+    input.oninput = function () { activeIdx = 0; paint(); };
+    input.onkeydown = function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); closeCommandPalette(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); if (entries.length) { activeIdx = (activeIdx + 1) % entries.length; paint(); } }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (entries.length) { activeIdx = (activeIdx - 1 + entries.length) % entries.length; paint(); } }
+      else if (e.key === 'Enter' && entries[activeIdx]) {
+        e.preventDefault();
+        const target = entries[activeIdx];
+        closeCommandPalette();
+        target.run();
+      }
+    };
+    cmdOverlay.classList.add('open');
+    paint();
+    setTimeout(function () { input.focus(); }, 20);
+  }
+
   function render() {
     applyRootAttrs();
     if (ui.workspace === 'admin' && !D.isAdmin()) ui.workspace = 'catalog';
@@ -2209,6 +2747,7 @@
     else if (ui.workspace === 'moderator') renderModeratorWorkspace(main);
     else if (ui.workspace === 'admin') renderAdminWorkspace(main);
     else renderCatalogWorkspace(main);
+    updateTabIndicators(main);
   }
 
   function handleHashRoute() {
@@ -2289,6 +2828,18 @@
     window.addEventListener('hashchange', handleHashRoute);
     window.addEventListener('resize', function () {
       if (window.innerWidth > 980) closeMobileRail();
+      updateTabIndicators(document);
+    });
+    window.addEventListener('scroll', function () {
+      const tb = document.querySelector('.topbar');
+      if (tb) tb.classList.toggle('is-scrolled', window.scrollY > 120);
+    }, { passive: true });
+    document.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
+        e.preventDefault();
+        if (cmdOverlay && cmdOverlay.classList.contains('open')) closeCommandPalette();
+        else openCommandPalette();
+      }
     });
     document.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('[data-consent-open]')) openConsentSheet();
@@ -2296,7 +2847,9 @@
     D.onChange(render);
     render();
     if (window.ArchiveApi) {
-      window.ArchiveApi.detect();
+      window.ArchiveApi.detect().then(function (m) {
+        if (m === 'api') syncApiBootstrap().then(handleHashRoute);
+      });
     }
     handleHashRoute();
   }

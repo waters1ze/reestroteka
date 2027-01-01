@@ -595,7 +595,10 @@
   })();
 
   const listeners = [];
+  let loading = false;
+  let apiMode = false;
   function save() {
+    if (apiMode) return;
     try { localStorage.setItem(STATE_KEY, JSON.stringify(state)); } catch (e) {}
   }
   function emit() {
@@ -795,6 +798,18 @@
       const tmp = state.groups[idx];
       state.groups[idx] = state.groups[target];
       state.groups[target] = tmp;
+      renumberGroups();
+      emit();
+    },
+    reorderGroups: function (ids) {
+      if (!Array.isArray(ids) || !ids.length) return;
+      const byId = {};
+      state.groups.forEach(function (g) { byId[g.id] = g; });
+      const next = ids.map(function (id) { return byId[id]; }).filter(Boolean);
+      state.groups.forEach(function (g) {
+        if (next.indexOf(g) === -1) next.push(g);
+      });
+      state.groups = next;
       renumberGroups();
       emit();
     },
@@ -1020,6 +1035,61 @@
       list[next] = tmp;
       state.settings.topItemIds = list;
       emit();
+    },
+    setTopOrder: function (ids) {
+      if (!Array.isArray(ids)) return;
+      const valid = ids.filter(function (id) { return id && id !== state.settings.bestItemId; }).slice(0, 6);
+      state.settings.topItemIds = valid;
+      emit();
+    },
+    isLoading: function () { return loading; },
+    setLoading: function (flag) {
+      loading = Boolean(flag);
+      listeners.forEach(function (fn) { fn(); });
+    },
+    setApiMode: function (flag) { apiMode = Boolean(flag); },
+    hydrateFromApi: function (payload) {
+      apiMode = true;
+      if (!payload) return;
+      if (payload.settings) state.settings = Object.assign({}, state.settings, payload.settings);
+      if (Array.isArray(payload.groups)) state.groups = payload.groups;
+      if (Array.isArray(payload.items)) state.items = payload.items;
+      if (Array.isArray(payload.users)) state.users = payload.users;
+      if (Array.isArray(payload.notifications)) {
+        state.notifications = payload.notifications.map(function (n) {
+          return {
+            id: n.id,
+            type: n.type,
+            title: n.title,
+            body: n.body,
+            itemId: n.item_id || n.itemId || null,
+            userId: n.user_id || n.userId || null,
+            read: Boolean(n.is_read != null ? n.is_read : n.read),
+            createdAt: n.created_at ? String(n.created_at).slice(0, 16).replace('T', ' ') : (n.createdAt || '')
+          };
+        });
+      }
+      if (Array.isArray(payload.audit)) {
+        state.audit = payload.audit.map(function (a) {
+          return {
+            id: a.id,
+            time: a.created_at ? String(a.created_at).slice(0, 16).replace('T', ' ') : (a.time || ''),
+            actor: a.actor_name || a.actor || '',
+            text: a.action_text || a.text || ''
+          };
+        });
+      }
+      if (payload.user !== undefined) {
+        if (payload.user) {
+          const idx = state.users.findIndex(function (u) { return u.id === payload.user.id; });
+          if (idx === -1) state.users.push(payload.user);
+          else state.users[idx] = Object.assign({}, state.users[idx], payload.user);
+          state.sessionUserId = payload.user.id;
+        } else {
+          state.sessionUserId = null;
+        }
+      }
+      listeners.forEach(function (fn) { fn(); });
     },
     setResultsPublished: function (flag) {
       state.settings.resultsPublished = Boolean(flag);
