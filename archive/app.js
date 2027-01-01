@@ -55,6 +55,27 @@
     return V.plate(it.group, it.code);
   }
 
+  function openLightbox(imageId, title) {
+    const lb = document.createElement('div');
+    lb.className = 'lightbox';
+    lb.innerHTML =
+      '<button type="button" class="btn-icon lightbox-close" aria-label="Закрыть">' + V.icon('x', 18) + '</button>' +
+      '<img class="lightbox-img" alt="' + D.escapeHtml(title || 'Фото проекта') + '">';
+    document.body.appendChild(lb);
+    document.body.style.overflow = 'hidden';
+    function close() {
+      document.body.removeChild(lb);
+      document.body.style.overflow = '';
+    }
+    lb.onclick = function (e) { if (e.target === lb || e.target.classList.contains('lightbox-close')) close(); };
+    document.addEventListener('keydown', function esc(e) {
+      if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); }
+    });
+    S.getBlobUrl(imageId).then(function (url) {
+      if (document.body.contains(lb) && url) lb.querySelector('.lightbox-img').src = url;
+    }).catch(function () {});
+  }
+
   let overlay = null;
   let toastEl = null;
   let toastTimer = null;
@@ -1077,6 +1098,13 @@
           '</div>' +
           '<div><div class="block-label">Описание</div><p style="margin:0;font-size:14.5px;line-height:1.68;color:var(--ink-2);">' + D.escapeHtml(it.description || it.summary) + '</p></div>' +
           ((it.tags && it.tags.length) ? '<div class="tag-line">' + it.tags.map(function (t) { return '<span class="tag-item">' + D.escapeHtml(t) + '</span>'; }).join('') + '</div>' : '') +
+          ((it.photoIds && it.photoIds.length)
+            ? '<div><div class="block-label">Фотографии проекта (' + it.photoIds.length + ')</div><div class="photo-gallery">' +
+                it.photoIds.map(function (id, i) {
+                  return '<button type="button" class="photo-gallery-thumb" data-lightbox="' + D.escapeHtml(id) + '" title="Открыть фото"><img data-idb-img="' + D.escapeHtml(id) + '" alt="Фото проекта ' + (i + 1) + '"></button>';
+                }).join('') +
+              '</div></div>'
+            : '') +
           '<div><div class="block-label">Файлы и материалы (просмотр прямо на сайте)</div>' + filesHtml + '</div>' +
           modBlock;
       } else if (activeTab === 'pres') {
@@ -1135,6 +1163,9 @@
       });
       overlay.querySelectorAll('[data-jump-tab]').forEach(function (b) {
         b.onclick = function () { activeTab = b.getAttribute('data-jump-tab'); renderDialog(); };
+      });
+      overlay.querySelectorAll('[data-lightbox]').forEach(function (b) {
+        b.onclick = function () { openLightbox(b.getAttribute('data-lightbox'), it.title); };
       });
 
       // Async mount clean custom PDF / Slide / PPTX viewer (zero browser toolbar!)
@@ -1276,6 +1307,7 @@
     };
     const files = (base.attachments || []).slice();
     let coverImageId = base.coverImageId || '';
+    let photoIds = (base.photoIds || []).slice();
 
     function subOpts(gid, sid) {
       const g = D.getGroup(gid);
@@ -1326,6 +1358,10 @@
           '<div class="form-field full"><label>Описание</label><textarea id="f-desc" class="textarea">' + D.escapeHtml(base.description) + '</textarea></div>' +
           '<div class="form-field full"><label>Ссылка на видео (VK Видео / RuTube / YouTube)</label><input id="f-video" class="field" value="' + D.escapeHtml(base.videoUrl || '') + '" placeholder="https://vk.com/video-..."></div>' +
           '<div class="form-field full"><label>Обложка работы (PNG / JPG / WebP, необязательно)</label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="file" id="f-cover-input" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="f-cover-pick">Загрузить обложку</button><span id="f-cover-status" style="font-size:12px;color:var(--ink-3);">' + (coverImageId ? 'Обложка загружена' : 'По умолчанию используется векторная схема') + '</span><button type="button" class="btn sm" id="f-cover-clear" style="display:' + (coverImageId ? 'inline-flex' : 'none') + ';">Убрать</button></div></div>' +
+          '<div class="form-field full"><label>Фотографии проекта (можно несколько)</label>' +
+            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="file" id="f-photos-input" accept="image/*" multiple style="display:none;"><button type="button" class="btn sm" id="f-photos-pick">' + V.icon('image', 14) + '<span>Добавить фото</span></button><span id="f-photos-status" style="font-size:12px;color:var(--ink-3);"></span></div>' +
+            '<div id="f-photos-list" class="photo-picker-list"></div>' +
+          '</div>' +
           '<div class="form-field full">' +
             '<label>Файлы: PDF (презентация), DOCX, PPTX, XLSX, ZIP</label>' +
             '<div class="dropzone" id="f-drop">' +
@@ -1383,6 +1419,44 @@
       covClr.style.display = 'none';
     };
 
+    function renderPhotos() {
+      const list = overlay.querySelector('#f-photos-list');
+      const stat = overlay.querySelector('#f-photos-status');
+      if (!list) return;
+      stat.textContent = photoIds.length ? photoIds.length + ' фото прикреплено' : '';
+      list.innerHTML = photoIds.map(function (id, i) {
+        return '<div class="photo-picker-thumb"><img data-idb-img="' + D.escapeHtml(id) + '" alt="Фото ' + (i + 1) + '">' +
+          '<button type="button" class="btn-icon plain photo-picker-rm" data-rm-photo="' + i + '" title="Удалить фото">' + V.icon('x', 12) + '</button></div>';
+      }).join('');
+      hydrateImages(list);
+      list.querySelectorAll('[data-rm-photo]').forEach(function (b) {
+        b.onclick = function () {
+          const idx = Number(b.getAttribute('data-rm-photo'));
+          const rem = photoIds.splice(idx, 1)[0];
+          if (rem) S.removeFile(rem);
+          renderPhotos();
+        };
+      });
+    }
+
+    const phPick = overlay.querySelector('#f-photos-pick');
+    const phInp = overlay.querySelector('#f-photos-input');
+    phPick.onclick = function () { phInp.click(); };
+    phInp.onchange = async function () {
+      for (let i = 0; i < phInp.files.length; i++) {
+        try {
+          const rec = await S.putFile(phInp.files[i]);
+          photoIds.push(rec.id);
+        } catch (err) {
+          toast('Не удалось сохранить фото: ' + phInp.files[i].name);
+        }
+      }
+      phInp.value = '';
+      renderPhotos();
+      if (photoIds.length) toast('Фотографии прикреплены');
+    };
+    renderPhotos();
+
     async function handleFiles(fileList) {
       for (let i = 0; i < fileList.length; i++) {
         try {
@@ -1430,6 +1504,7 @@
         videoUrl: vUrl,
         videoLabel: vUrl ? (S.parseVideoEmbed(vUrl).provider + ' · видеоматериал') : '',
         coverImageId: coverImageId,
+        photoIds: photoIds,
         attachments: files,
         stage: nextStage
       });
