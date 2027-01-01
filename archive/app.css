@@ -692,10 +692,56 @@ button, input, select, textarea { font-family: inherit; }
 
 .filters-bar {
   display: grid;
-  grid-template-columns: minmax(190px, 1.55fr) minmax(118px, 0.95fr) minmax(94px, 0.72fr) minmax(108px, 0.85fr) minmax(138px, 1.05fr) auto;
+  grid-template-columns: minmax(190px, 1.55fr) minmax(118px, 0.95fr) minmax(94px, 0.72fr) minmax(138px, 1.05fr) auto;
   gap: 8px;
   padding: 14px 0;
   border-bottom: 1px solid var(--border);
+}
+
+.stage-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.stage-chips-label {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--ink-3);
+  margin-right: 4px;
+}
+.stage-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+.stage-chip:hover { border-color: var(--accent); color: var(--ink); }
+.stage-chip.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--ink);
+}
+.stage-chip-n {
+  font-family: 'IBM Plex Mono', monospace;
+  font-size: 10.5px;
+  color: var(--ink-3);
+}
+.stage-chip.active .stage-chip-n { color: var(--accent); }
+.stage-chip-clear {
+  border-style: dashed;
+  color: var(--ink-3);
 }
 
 .search-field { position: relative; display: flex; align-items: center; }

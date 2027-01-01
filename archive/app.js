@@ -13,7 +13,7 @@
     text: '',
     nomination: 'all',
     year: 'all',
-    stage: 'all',
+    stages: [],           // empty = all statuses
     sort: 'newest',
     page: 1,
     expanded: { engineering: true, it: true }
@@ -596,6 +596,10 @@
     const showHero = ui.group === 'all' && ui.subgroup === 'all' && !ui.text && ui.page === 1;
     const featured = D.visibleItems().find(function (x) { return x.featured; }) || D.visibleItems()[0];
     const fullList = D.filterItems(ui);
+    // chip counters: everything visible, ignoring the chosen statuses
+    const stageCounts = {};
+    D.STAGES.forEach(function (s) { stageCounts[s.id] = 0; });
+    D.visibleItems().forEach(function (it) { if (stageCounts[it.stage] != null) stageCounts[it.stage]++; });
     const pageSize = Number(prefs.pageSize) || 10;
     const totalPages = Math.max(1, Math.ceil(fullList.length / pageSize));
     if (ui.page > totalPages) ui.page = totalPages;
@@ -727,9 +731,15 @@
           '<div class="search-field">' + V.icon('search', 14) + '<input id="f-search" class="field" type="search" placeholder="Поиск по каталогу..." value="' + D.escapeHtml(ui.text) + '"></div>' +
           '<select id="f-nom" class="select"><option value="all">Все форматы</option>' + D.NOMINATIONS.map(function (n) { return '<option value="' + D.escapeHtml(n) + '"' + (ui.nomination === n ? ' selected' : '') + '>' + D.escapeHtml(n) + '</option>'; }).join('') + '</select>' +
           '<select id="f-year" class="select"><option value="all">Все годы</option>' + D.getYears().map(function (y) { return '<option value="' + y + '"' + (ui.year === y ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select>' +
-          '<select id="f-stage" class="select"><option value="all">Все статусы</option>' + D.STAGES.map(function (s) { return '<option value="' + s.id + '"' + (ui.stage === s.id ? ' selected' : '') + '>' + D.escapeHtml(s.label) + '</option>'; }).join('') + '</select>' +
           '<select id="f-sort" class="select"><option value="newest"' + (ui.sort === 'newest' ? ' selected' : '') + '>Сначала новые</option><option value="oldest"' + (ui.sort === 'oldest' ? ' selected' : '') + '>Сначала старые</option><option value="title"' + (ui.sort === 'title' ? ' selected' : '') + '>По алфавиту</option><option value="code"' + (ui.sort === 'code' ? ' selected' : '') + '>По индексу</option></select>' +
           '<button type="button" class="btn" id="f-reset">Сбросить</button>' +
+        '</div>' +
+        '<div class="stage-chips" id="stage-chips">' +
+          '<span class="stage-chips-label">Статус:</span>' +
+          D.STAGES.map(function (s) {
+            return '<button type="button" class="stage-chip' + (ui.stages.indexOf(s.id) !== -1 ? ' active' : '') + '" data-stage="' + s.id + '">' + D.escapeHtml(s.label) + '<span class="stage-chip-n">' + (stageCounts[s.id] || 0) + '</span></button>';
+          }).join('') +
+          (ui.stages.length ? '<button type="button" class="stage-chip stage-chip-clear" data-stage-clear>показать все</button>' : '') +
         '</div>' +
         '<div style="margin-top:6px;">' + bodyHtml + '</div>' +
         (totalPages > 1
@@ -777,10 +787,20 @@
     root.querySelector('#f-search').oninput = function (e) { ui.text = e.target.value; ui.page = 1; renderCatalogListOnly(); };
     root.querySelector('#f-nom').onchange = function (e) { ui.nomination = e.target.value; ui.page = 1; render(); };
     root.querySelector('#f-year').onchange = function (e) { ui.year = e.target.value; ui.page = 1; render(); };
-    root.querySelector('#f-stage').onchange = function (e) { ui.stage = e.target.value; ui.page = 1; render(); };
+    root.querySelectorAll('[data-stage]').forEach(function (b) {
+      b.onclick = function () {
+        const id = b.getAttribute('data-stage');
+        const i = ui.stages.indexOf(id);
+        if (i === -1) ui.stages.push(id); else ui.stages.splice(i, 1);
+        ui.page = 1;
+        render();
+      };
+    });
+    const stageClear = root.querySelector('[data-stage-clear]');
+    if (stageClear) stageClear.onclick = function () { ui.stages = []; ui.page = 1; render(); };
     root.querySelector('#f-sort').onchange = function (e) { ui.sort = e.target.value; ui.page = 1; render(); };
     root.querySelector('#f-reset').onclick = function () {
-      ui.text = ''; ui.group = 'all'; ui.subgroup = 'all'; ui.nomination = 'all'; ui.year = 'all'; ui.stage = 'all'; ui.sort = 'newest'; ui.page = 1;
+      ui.text = ''; ui.group = 'all'; ui.subgroup = 'all'; ui.nomination = 'all'; ui.year = 'all'; ui.stages = []; ui.sort = 'newest'; ui.page = 1;
       render();
     };
     root.querySelectorAll('[data-open]').forEach(function (el) {

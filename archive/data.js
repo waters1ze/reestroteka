@@ -695,7 +695,9 @@
       if (f.subgroup && f.subgroup !== 'all' && it.subgroup !== f.subgroup) return false;
       if (f.nomination && f.nomination !== 'all' && it.nomination !== f.nomination) return false;
       if (f.year && f.year !== 'all' && it.year !== f.year) return false;
-      if (f.stage && f.stage !== 'all' && it.stage !== f.stage) return false;
+      if (f.stages && f.stages.length) {
+        if (f.stages.indexOf(it.stage) === -1) return false;
+      } else if (f.stage && f.stage !== 'all' && it.stage !== f.stage) return false;
       if (q) {
         const g = getGroup(it.group);
         const sg = getSubgroup(it.group, it.subgroup);
