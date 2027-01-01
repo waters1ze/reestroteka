@@ -266,7 +266,7 @@
       '3. Что с ними делается: сбор, запись, систематизация, накопление, хранение, уточнение, извлечение, использование, передача (предоставление, доступ), блокирование, удаление и уничтожение — как с использованием средств автоматизации, так и без них.',
       '4. Срок обработки: с момента дачи согласия до его отзыва либо до достижения целей обработки.',
       '5. Согласие оформляется отметкой в чекбоксе на сайте и считается простой электронной подписью, равнозначной собственноручной подписи.',
-      '6. Согласие можно отозвать в любой момент, написав на ' + (s.contactEmail || 'archive@example.ru') + '. После отзыва работа и связанные с ней данные удаляются из открытого доступа.'
+      '6. Согласие можно отозвать в любой момент, написав на ' + (s.contactEmail || 'hello@reestroteka.local') + '. После отзыва работа и связанные с ней данные удаляются из открытого доступа.'
     ].join('\n');
   }
 
@@ -318,6 +318,7 @@
   let overlay = null;
   let toastEl = null;
   let toastTimer = null;
+  let onModalCancel = null;
 
   function applyRootAttrs() {
     const p = D.getPrefs();
@@ -356,13 +357,21 @@
 
   function openModal(html, sizeClass) {
     ensureOverlays();
+    onModalCancel = null;
     overlay.innerHTML = '<div class="dialog' + (sizeClass ? ' ' + sizeClass : '') + '">' + html + '</div>';
     overlay.classList.add('open');
     document.body.style.overflow = 'hidden';
   }
 
-  function closeModal() {
+  function closeModal(skipCancelHook) {
     if (!overlay) return;
+    if (!skipCancelHook && typeof onModalCancel === 'function') {
+      const fn = onModalCancel;
+      onModalCancel = null;
+      fn();
+    } else {
+      onModalCancel = null;
+    }
     overlay.classList.remove('open');
     overlay.innerHTML = '';
     document.body.style.overflow = '';
@@ -513,6 +522,7 @@
         e.preventDefault();
         e.stopPropagation();
         ui.workspace = 'catalog';
+        ui.stages = ui.stages.filter(function (s) { return ['published', 'featured', 'laureate'].indexOf(s) !== -1; });
         D.logout();
         toast('Вы вышли из аккаунта');
       });
@@ -590,8 +600,12 @@
     const fBtn = document.getElementById('footer-auth-btn');
     fBtn.textContent = user ? ('Аккаунт: ' + user.name + ' (Выйти)') : 'Вход для участников, модераторов и админов';
     fBtn.onclick = function () {
-      if (user) { D.logout(); ui.workspace = 'catalog'; toast('Вы вышли из аккаунта'); render(); }
-      else openAuth('login');
+      if (user) {
+        ui.workspace = 'catalog';
+        ui.stages = ui.stages.filter(function (s) { return ['published', 'featured', 'laureate'].indexOf(s) !== -1; });
+        D.logout();
+        toast('Вы вышли из аккаунта');
+      } else openAuth('login');
     };
   }
 
@@ -757,7 +771,9 @@
           '<button type="button" class="btn" id="f-reset">Сбросить</button>' +
         '</div>' +
         '<div class="chip-row">' +
-          chipGroup('status', 'Статус', D.STAGES.map(function (s) { return { id: s.id, label: s.label, n: stageCounts[s.id] || 0 }; }), ui.stages, true) +
+          chipGroup('status', 'Статус', D.STAGES.filter(function (s) {
+            return D.getCurrentUser() || ['published', 'featured', 'laureate'].indexOf(s.id) !== -1;
+          }).map(function (s) { return { id: s.id, label: s.label, n: stageCounts[s.id] || 0 }; }), ui.stages, true) +
         '</div>' +
         '<div class="chip-row">' +
           chipGroup('year', 'Год', [{ id: 'all', label: 'Все годы' }].concat(D.getYears().filter(function (y) { return yearCounts[y]; }).map(function (y) { return { id: y, label: y, n: yearCounts[y] }; })), [ui.year], false) +
@@ -1232,7 +1248,11 @@
     root.querySelectorAll('[data-open]').forEach(function (b) { b.onclick = function () { openDossier(b.getAttribute('data-open')); }; });
     root.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { openForm(b.getAttribute('data-edit')); }; });
     root.querySelectorAll('[data-del-item]').forEach(function (b) {
-      b.onclick = function () { D.deleteItem(b.getAttribute('data-del-item')); toast('Запись удалена'); };
+      b.onclick = function () {
+        const orphans = D.deleteItem(b.getAttribute('data-del-item'));
+        S.removeFiles(orphans);
+        toast('Запись и её файлы удалены');
+      };
     });
 
     const auForm = root.querySelector('#adm-add-user');
@@ -1283,28 +1303,47 @@
       hp.onclick = function () { hf.click(); };
       hf.onchange = async function () {
         if (!hf.files[0]) return;
+        const prev = D.getSettings().heroImageId;
         const rec = await S.putFile(hf.files[0]);
         D.updateSettings({ heroImageId: rec.id });
+        if (prev) S.removeFile(prev);
         toast('Главное фото обновлено');
       };
     }
     const hc = root.querySelector('#as-hero-clear');
-    if (hc) hc.onclick = function () { D.updateSettings({ heroImageId: '' }); toast('Возвращено стандартное фото'); };
+    if (hc) hc.onclick = function () {
+      const prev = D.getSettings().heroImageId;
+      D.updateSettings({ heroImageId: '' });
+      if (prev) S.removeFile(prev);
+      toast('Возвращено стандартное фото');
+    };
     const lp = root.querySelector('#as-logo-pick');
     const lf = root.querySelector('#as-logo-file');
     if (lp && lf) {
       lp.onclick = function () { lf.click(); };
       lf.onchange = async function () {
         if (!lf.files[0]) return;
+        const prev = D.getSettings().logoImageId;
         const rec = await S.putFile(lf.files[0]);
         D.updateSettings({ logoImageId: rec.id });
+        if (prev) S.removeFile(prev);
         toast('Логотип обновлён');
       };
     }
     const lc = root.querySelector('#as-logo-clear');
-    if (lc) lc.onclick = function () { D.updateSettings({ logoImageId: '' }); toast('Логотип сброшен на текстовый'); };
+    if (lc) lc.onclick = function () {
+      const prev = D.getSettings().logoImageId;
+      D.updateSettings({ logoImageId: '' });
+      if (prev) S.removeFile(prev);
+      toast('Логотип сброшен на текстовый');
+    };
     const rd = root.querySelector('#adm-reset-demo');
-    if (rd) rd.onclick = function () { D.resetDemo(); ui.workspace = 'catalog'; toast('Демо-база восстановлена'); };
+    if (rd) rd.onclick = function () {
+      S.clearAll();
+      ui.workspace = 'catalog';
+      D.resetDemo();
+      toast('Демо-база и загруженные файлы очищены');
+    };
   }
 
   /* ================= DOSSIER MODAL WITH INLINE PDF / DOCX / PPTX / VIDEO ================= */
@@ -1329,6 +1368,12 @@
     let activeTab = 'overview';
 
     function renderDialog() {
+      const curItem = D.getItem(id);
+      if (!curItem) { closeModal(true); return; }
+      const gCur = D.getGroup(curItem.group);
+      const sgCur = D.getSubgroup(curItem.group, curItem.subgroup);
+      const curMedia = mediaList(curItem);
+      const curHasVideo = curMedia.some(function (m) { return m.kind === 'video'; });
       const tabs = [{ id: 'overview', label: 'Обзор' }];
       if (pdfAtt || pptxAtt) tabs.push({ id: 'pres', label: pdfAtt ? 'PDF / Презентация' : 'Слайды PPTX' });
       if (docxAtt) tabs.push({ id: 'docx', label: 'Документ DOCX' });
@@ -1375,10 +1420,11 @@
               : '');
 
         body =
-          (media.length
-            ? (attachedMedia(it).length ? '<div class="block-label">' + (hasVideo ? 'Фото и видео проекта' : 'Фотографии проекта') + ' (' + media.length + ')</div>' : '') +
-              carouselHtml(it, 'dossier')
-            : '<div class="dossier-plate">' + coverHtml(it) + '</div>') +
+          (curMedia.length
+            ? (attachedMedia(curItem).length ? '<div class="block-label">' + (curHasVideo ? 'Фото и видео проекта' : 'Фотографии проекта') + ' (' + curMedia.length + ')</div>' : '') +
+              carouselHtml(curItem, 'dossier') +
+              (canEd ? '<div class="carousel-dossier-actions"><button type="button" class="btn sm btn-danger" id="d-rm-cur-media">' + V.icon('trash', 13) + '<span>Удалить текущее фото/видео</span></button></div>' : '')
+            : '<div class="dossier-plate">' + coverHtml(curItem) + '</div>') +
           '<div class="meta-table">' +
             '<div class="meta-cell"><div class="meta-label">Автор(ы)</div><div class="meta-val">' + D.escapeHtml(it.author) + '</div></div>' +
             '<div class="meta-cell"><div class="meta-label">Подразделение</div><div class="meta-val">' + D.escapeHtml(it.unit || '—') + '</div></div>' +
@@ -1447,6 +1493,28 @@
         b.onclick = function () { activeTab = b.getAttribute('data-jump-tab'); renderDialog(); };
       });
       initCarousels(overlay, function (ids, i) { openLightbox(ids, i, it.title); });
+      const rmCurMediaBtn = overlay.querySelector('#d-rm-cur-media');
+      if (rmCurMediaBtn) {
+        rmCurMediaBtn.onclick = function () {
+          const activeSlide = overlay.querySelector('.carousel-dossier .carousel-slide.active');
+          const el = activeSlide && activeSlide.querySelector('[data-idb-img],[data-idb-video]');
+          const targetId = el ? (el.getAttribute('data-idb-img') || el.getAttribute('data-idb-video')) : '';
+          if (!targetId) return;
+          const fresh = D.getItem(id);
+          if (!fresh) return;
+          const nextMedia = attachedMedia(fresh).filter(function (m) { return m.id !== targetId; });
+          const nextCover = fresh.coverImageId === targetId ? '' : (fresh.coverImageId || '');
+          D.saveItem({
+            id: fresh.id,
+            coverImageId: nextCover,
+            media: nextMedia,
+            photoIds: nextMedia.filter(function (m) { return m.kind !== 'video'; }).map(function (m) { return m.id; })
+          });
+          S.removeFile(targetId);
+          toast('Медиафайл удалён из базы');
+          renderDialog();
+        };
+      }
 
       // Async mount clean custom PDF / Slide / PPTX viewer (zero browser toolbar!)
       if (activeTab === 'pres') {
@@ -1559,7 +1627,12 @@
         D.saveItem({ id: it.id, stage: 'review' }); toast('Отправлено на проверку'); closeModal();
       };
       const dl = overlay.querySelector('#d-del');
-      if (dl) dl.onclick = function () { D.deleteItem(it.id); toast('Запись удалена'); closeModal(); };
+      if (dl) dl.onclick = function () {
+        const orphans = D.deleteItem(it.id);
+        S.removeFiles(orphans);
+        toast('Запись и её файлы удалены');
+        closeModal(true);
+      };
       const ms = overlay.querySelector('#m-save');
       if (ms) ms.onclick = function () {
         D.moderateItem(it.id, overlay.querySelector('#m-stage').value, overlay.querySelector('#m-score').value, overlay.querySelector('#m-note').value.trim(), overlay.querySelector('#m-feat').checked);
@@ -1609,6 +1682,21 @@
     const files = (base.attachments || []).slice();
     let coverImageId = base.coverImageId || '';
     let media = attachedMedia(base).map(function (m) { return Object.assign({}, m); });
+    const sessionNewIds = [];
+    const deferredRemoveIds = [];
+
+    function scheduleRemove(fileId) {
+      if (!fileId) return '';
+      const newIdx = sessionNewIds.indexOf(fileId);
+      if (newIdx !== -1) {
+        sessionNewIds.splice(newIdx, 1);
+        S.removeFile(fileId);
+        return 'removed';
+      } else if (deferredRemoveIds.indexOf(fileId) === -1) {
+        deferredRemoveIds.push(fileId);
+      }
+      return 'deferred';
+    }
 
     function subOpts(gid, sid) {
       const g = D.getGroup(gid);
@@ -1630,7 +1718,7 @@
         b.onclick = function () {
           const idx = Number(b.getAttribute('data-rm'));
           const rem = files.splice(idx, 1)[0];
-          if (rem && rem.stored === 'idb') S.removeFile(rem.id);
+          if (rem && rem.stored === 'idb') scheduleRemove(rem.id);
           renderFiles();
         };
       });
@@ -1688,8 +1776,11 @@
     );
 
     renderFiles();
-    overlay.querySelector('#d-close').onclick = closeModal;
-    overlay.querySelector('#f-cancel').onclick = closeModal;
+    onModalCancel = function () {
+      if (sessionNewIds.length) S.removeFiles(sessionNewIds);
+    };
+    overlay.querySelector('#d-close').onclick = function () { closeModal(); };
+    overlay.querySelector('#f-cancel').onclick = function () { closeModal(); };
     const consentBox = overlay.querySelector('#f-consent');
     if (consentBox) {
       // our own hint instead of the browser's one, whose language follows the browser UI
@@ -1716,12 +1807,15 @@
     covInp.onchange = async function () {
       if (!covInp.files[0]) return;
       const rec = await S.putFile(covInp.files[0]);
+      if (coverImageId) scheduleRemove(coverImageId);
+      sessionNewIds.push(rec.id);
       coverImageId = rec.id;
       covStat.textContent = 'Загружено: ' + rec.name;
       covClr.style.display = 'inline-flex';
       toast('Обложка прикреплена');
     };
     covClr.onclick = function () {
+      if (coverImageId) scheduleRemove(coverImageId);
       coverImageId = '';
       covStat.textContent = 'По умолчанию используется векторная схема';
       covClr.style.display = 'none';
@@ -1747,8 +1841,9 @@
       list.querySelectorAll('[data-rm-media]').forEach(function (b) {
         b.onclick = function () {
           const rem = media.splice(Number(b.getAttribute('data-rm-media')), 1)[0];
-          if (rem) S.removeFile(rem.id);
+          const res = rem ? scheduleRemove(rem.id) : '';
           renderMedia();
+          toast(res === 'removed' ? 'Медиафайл удалён из базы' : 'Удалится из базы при сохранении');
         };
       });
     }
@@ -1766,6 +1861,7 @@
         }
         try {
           const rec = await S.putFile(file);
+          sessionNewIds.push(rec.id);
           media.push({ id: rec.id, kind: isVideoFile(file) ? 'video' : 'image', name: rec.name });
           added++;
         } catch (err) {
@@ -1782,6 +1878,7 @@
       for (let i = 0; i < fileList.length; i++) {
         try {
           const saved = await S.putFile(fileList[i]);
+          sessionNewIds.push(saved.id);
           files.push(saved);
         } catch (err) {
           toast('Не удалось сохранить файл: ' + fileList[i].name);
@@ -1834,8 +1931,9 @@
       // the first consent is kept, later saves do not overwrite its date
       if (consentBox && consentBox.checked) payload.pdConsentAt = (existing && existing.pdConsentAt) || stampNow();
       D.saveItem(payload);
+      if (deferredRemoveIds.length) S.removeFiles(deferredRemoveIds);
       toast(nextStage === 'published' ? 'Опубликовано в архиве' : (nextStage === 'review' ? 'Отправлено — модератор получил уведомление' : 'Черновик сохранён'));
-      closeModal();
+      closeModal(true);
     };
   }
 
@@ -2042,6 +2140,9 @@
     if (bd) bd.onclick = closeMobileRail;
 
     window.addEventListener('hashchange', handleHashRoute);
+    window.addEventListener('resize', function () {
+      if (window.innerWidth > 980) closeMobileRail();
+    });
     document.addEventListener('click', function (e) {
       if (e.target.closest && e.target.closest('[data-consent-open]')) openConsentSheet();
     });

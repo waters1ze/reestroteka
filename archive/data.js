@@ -949,9 +949,17 @@
     },
     deleteItem: function (id) {
       const it = state.items.find(function (x) { return x.id === id; });
+      const orphanIds = [];
+      if (it) {
+        if (it.coverImageId) orphanIds.push(it.coverImageId);
+        (it.media || []).forEach(function (m) { if (m && m.id) orphanIds.push(m.id); });
+        (it.photoIds || []).forEach(function (pid) { if (pid) orphanIds.push(pid); });
+        (it.attachments || []).forEach(function (a) { if (a && a.stored === 'idb' && a.id) orphanIds.push(a.id); });
+      }
       state.items = state.items.filter(function (x) { return x.id !== id; });
       logAction('Удалена запись ' + (it ? '№ ' + it.code : id));
       emit();
+      return Array.from(new Set(orphanIds));
     },
     moderateItem: function (id, stage, score, reviewNote, featured) {
       const it = state.items.find(function (x) { return x.id === id; });

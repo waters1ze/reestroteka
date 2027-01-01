@@ -88,6 +88,7 @@
   }
 
   function removeFile(id) {
+    if (!id) return Promise.resolve();
     if (blobUrlCache[id]) {
       URL.revokeObjectURL(blobUrlCache[id]);
       delete blobUrlCache[id];
@@ -96,6 +97,28 @@
       return new Promise(function (resolve) {
         const tx = db.transaction(STORE, 'readwrite');
         tx.objectStore(STORE).delete(id);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { resolve(); };
+      });
+    }).catch(function () {});
+  }
+
+  function removeFiles(ids) {
+    const unique = Array.from(new Set((ids || []).filter(Boolean)));
+    return Promise.all(unique.map(removeFile));
+  }
+
+  function clearAll() {
+    Object.keys(blobUrlCache).forEach(function (k) {
+      if (typeof blobUrlCache[k] === 'string' && blobUrlCache[k].indexOf('blob:') === 0) {
+        URL.revokeObjectURL(blobUrlCache[k]);
+      }
+      delete blobUrlCache[k];
+    });
+    return openDb().then(function (db) {
+      return new Promise(function (resolve) {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).clear();
         tx.oncomplete = function () { resolve(); };
         tx.onerror = function () { resolve(); };
       });
@@ -627,6 +650,8 @@
     getRecord: getRecord,
     getBlobUrl: getBlobUrl,
     removeFile: removeFile,
+    removeFiles: removeFiles,
+    clearAll: clearAll,
     createDemoPdfUrl: createDemoPdfUrl,
     createDemoSlideUrls: createDemoSlideUrls,
     extractDocxParagraphs: extractDocxParagraphs,
