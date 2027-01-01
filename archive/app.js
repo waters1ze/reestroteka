@@ -36,7 +36,8 @@
     toast('Выгружен файл ' + filename);
   }
 
-  function hydrateImages(scope) {
+  /* Resolves stored files into <img data-idb-img> / <video data-idb-video> */
+  function hydrateMedia(scope) {
     (scope || document).querySelectorAll('img[data-idb-img]').forEach(function (img) {
       const id = img.getAttribute('data-idb-img');
       if (!id) return;
@@ -44,6 +45,16 @@
         if (url && img.getAttribute('data-idb-img') === id) {
           img.src = url;
         }
+      }).catch(function () {});
+    });
+    (scope || document).querySelectorAll('video[data-idb-video]').forEach(function (vid) {
+      const id = vid.getAttribute('data-idb-video');
+      if (!id || vid.getAttribute('data-loaded') === id) return;
+      S.getBlobUrl(id).then(function (url) {
+        if (!url || vid.getAttribute('data-idb-video') !== id) return;
+        vid.setAttribute('data-loaded', id);
+        // Without controls a video only shows its first frame
+        vid.src = vid.hasAttribute('controls') ? url : url + '#t=0.001';
       }).catch(function () {});
     });
   }
@@ -55,36 +66,56 @@
     return V.plate(it.group, it.code);
   }
 
-  /* Cover + attached photos as one slide list (cover goes first) */
-  function mediaIds(it) {
-    const ids = [];
-    if (it.coverImageId) ids.push(it.coverImageId);
-    (it.photoIds || []).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id); });
-    return ids;
+  /* Attached photos / videos in order: [{ id, kind: 'image' | 'video', name }]; older items only have photoIds */
+  function attachedMedia(it) {
+    if (it.media) return it.media;
+    return (it.photoIds || []).map(function (id) { return { id: id, kind: 'image' }; });
+  }
+
+  function isVideoFile(file) {
+    return /^video\//.test(file.type || '') || /\.(mp4|webm|mov|m4v|ogv)$/i.test(file.name || '');
+  }
+
+  /* Cover + attached media as one slide list (cover goes first) */
+  function mediaList(it) {
+    const list = [];
+    const seen = {};
+    if (it.coverImageId) { list.push({ id: it.coverImageId, kind: 'image' }); seen[it.coverImageId] = true; }
+    attachedMedia(it).forEach(function (m) {
+      if (!seen[m.id]) { seen[m.id] = true; list.push(m); }
+    });
+    return list;
   }
 
   /* kind: 'card' (dots) | 'dossier' (thumbnail strip) */
   function carouselHtml(it, kind) {
-    const ids = mediaIds(it);
-    if (!ids.length) return coverHtml(it);
-    const multi = ids.length > 1;
-    const slides = ids.map(function (id, i) {
-      return '<div class="carousel-slide' + (i === 0 ? ' active' : '') + '" data-slide="' + i + '">' +
-        '<img data-idb-img="' + D.escapeHtml(id) + '" alt="' + D.escapeHtml(it.title) + ' — фото ' + (i + 1) + '"></div>';
+    const list = mediaList(it);
+    if (!list.length) return coverHtml(it);
+    const multi = list.length > 1;
+    const slides = list.map(function (m, i) {
+      const label = D.escapeHtml(it.title) + ' — ' + (m.kind === 'video' ? 'видео ' : 'фото ') + (i + 1);
+      const media = m.kind === 'video'
+        ? '<video data-idb-video="' + D.escapeHtml(m.id) + '" preload="metadata" playsinline' + (kind === 'dossier' ? ' controls' : ' muted') + ' aria-label="' + label + '"></video>' +
+          (kind === 'dossier' ? '' : '<span class="carousel-play">' + V.icon('play', 16) + '</span>')
+        : '<img data-idb-img="' + D.escapeHtml(m.id) + '" alt="' + label + '">';
+      return '<div class="carousel-slide' + (i === 0 ? ' active' : '') + (m.kind === 'video' ? ' is-video' : '') + '" data-slide="' + i + '">' + media + '</div>';
     }).join('');
     const nav = multi
-      ? '<button type="button" class="carousel-btn carousel-prev" data-slide-go="-1" aria-label="Предыдущее фото">' + V.icon('chevronRight', 16) + '</button>' +
-        '<button type="button" class="carousel-btn carousel-next" data-slide-go="1" aria-label="Следующее фото">' + V.icon('chevronRight', 16) + '</button>' +
-        '<span class="carousel-count mono"><span class="carousel-cur">1</span> / ' + ids.length + '</span>'
+      ? '<button type="button" class="carousel-btn carousel-prev" data-slide-go="-1" aria-label="Предыдущее">' + V.icon('chevronRight', 16) + '</button>' +
+        '<button type="button" class="carousel-btn carousel-next" data-slide-go="1" aria-label="Следующее">' + V.icon('chevronRight', 16) + '</button>' +
+        '<span class="carousel-count mono"><span class="carousel-cur">1</span> / ' + list.length + '</span>'
       : '';
-    const dots = (multi && kind !== 'dossier' && ids.length <= 8)
-      ? '<div class="carousel-dots">' + ids.map(function (_, i) {
-          return '<button type="button" class="carousel-dot' + (i === 0 ? ' active' : '') + '" data-slide-to="' + i + '" aria-label="Фото ' + (i + 1) + '"></button>';
+    const dots = (multi && kind !== 'dossier' && list.length <= 8)
+      ? '<div class="carousel-dots">' + list.map(function (_, i) {
+          return '<button type="button" class="carousel-dot' + (i === 0 ? ' active' : '') + '" data-slide-to="' + i + '" aria-label="Слайд ' + (i + 1) + '"></button>';
         }).join('') + '</div>'
       : '';
     const thumbs = (multi && kind === 'dossier')
-      ? '<div class="carousel-thumbs">' + ids.map(function (id, i) {
-          return '<button type="button" class="carousel-thumb' + (i === 0 ? ' active' : '') + '" data-slide-to="' + i + '" aria-label="Фото ' + (i + 1) + '"><img data-idb-img="' + D.escapeHtml(id) + '" alt=""></button>';
+      ? '<div class="carousel-thumbs">' + list.map(function (m, i) {
+          const inner = m.kind === 'video'
+            ? '<video data-idb-video="' + D.escapeHtml(m.id) + '" preload="metadata" playsinline muted></video><span class="carousel-thumb-play">' + V.icon('play', 10) + '</span>'
+            : '<img data-idb-img="' + D.escapeHtml(m.id) + '" alt="">';
+          return '<button type="button" class="carousel-thumb' + (m.kind === 'video' ? ' is-video' : '') + (i === 0 ? ' active' : '') + '" data-slide-to="' + i + '" aria-label="' + (m.kind === 'video' ? 'Видео ' : 'Фото ') + (i + 1) + '">' + inner + '</button>';
         }).join('') + '</div>'
       : '';
     return '<div class="carousel carousel-' + kind + (multi ? ' is-multi' : '') + '" data-carousel>' +
@@ -92,19 +123,24 @@
     '</div>';
   }
 
-  /* Arrows, dots, thumbnails and touch swipe; onSlideClick(ids, index) opens the full-screen viewer */
+  /* Arrows, dots, thumbnails and touch swipe; onSlideClick(items, index) opens the full-screen viewer */
   function initCarousels(scope, onSlideClick) {
     (scope || document).querySelectorAll('[data-carousel]').forEach(function (car) {
       const slides = Array.prototype.slice.call(car.querySelectorAll('[data-slide]'));
       const jumpers = Array.prototype.slice.call(car.querySelectorAll('[data-slide-to]'));
       const cur = car.querySelector('.carousel-cur');
-      const ids = slides.map(function (s) { return s.querySelector('img').getAttribute('data-idb-img'); });
+      const items = slides.map(function (s) {
+        const el = s.querySelector('[data-idb-img],[data-idb-video]');
+        return { id: el.getAttribute('data-idb-img') || el.getAttribute('data-idb-video'), kind: el.tagName === 'VIDEO' ? 'video' : 'image' };
+      });
       let idx = 0;
       let startX = null;
       let swiped = false;
 
       function go(n) {
+        const prev = slides[idx];
         idx = (n + slides.length) % slides.length;
+        if (prev && prev !== slides[idx]) prev.querySelectorAll('video').forEach(function (v) { v.pause(); });
         slides.forEach(function (s, i) { s.classList.toggle('active', i === idx); });
         jumpers.forEach(function (b, i) { b.classList.toggle('active', i === idx); });
         if (cur) cur.textContent = String(idx + 1);
@@ -131,40 +167,54 @@
       });
       car.onclick = function (e) {
         if (swiped) { swiped = false; e.stopPropagation(); return; }
-        if (onSlideClick && !e.target.closest('button')) onSlideClick(ids, idx);
+        // A video with controls is played in place, not opened in the viewer
+        if (onSlideClick && !e.target.closest('button') && !e.target.closest('video')) onSlideClick(items, idx);
       };
     });
   }
 
-  /* Full-screen viewer: arrows, ← / → keys, Esc, swipe */
-  function openLightbox(ids, start, title) {
-    const list = ids.slice();
-    let idx = Math.max(0, Math.min(list.length - 1, start || 0));
-    const multi = list.length > 1;
+  /* Full-screen viewer: arrows, ← / → keys, Esc, swipe; videos play with native controls */
+  function openLightbox(list, start, title) {
+    const items = list.slice();
+    let idx = Math.max(0, Math.min(items.length - 1, start || 0));
+    const multi = items.length > 1;
     const prevOverflow = document.body.style.overflow;
     const lb = document.createElement('div');
     lb.className = 'lightbox' + (multi ? ' is-multi' : '');
     lb.innerHTML =
       '<button type="button" class="btn-icon lightbox-close" aria-label="Закрыть">' + V.icon('x', 18) + '</button>' +
       (multi
-        ? '<button type="button" class="btn-icon lightbox-nav lightbox-prev" aria-label="Предыдущее фото">' + V.icon('chevronRight', 22) + '</button>' +
-          '<button type="button" class="btn-icon lightbox-nav lightbox-next" aria-label="Следующее фото">' + V.icon('chevronRight', 22) + '</button>' +
-          '<span class="lightbox-count mono"><span class="lightbox-cur">' + (idx + 1) + '</span> / ' + list.length + '</span>'
+        ? '<button type="button" class="btn-icon lightbox-nav lightbox-prev" aria-label="Предыдущее">' + V.icon('chevronRight', 22) + '</button>' +
+          '<button type="button" class="btn-icon lightbox-nav lightbox-next" aria-label="Следующее">' + V.icon('chevronRight', 22) + '</button>' +
+          '<span class="lightbox-count mono"><span class="lightbox-cur">' + (idx + 1) + '</span> / ' + items.length + '</span>'
         : '') +
-      '<img class="lightbox-img" alt="' + D.escapeHtml(title || 'Фото проекта') + '">';
+      '<img class="lightbox-img" alt="' + D.escapeHtml(title || 'Фото проекта') + '">' +
+      '<video class="lightbox-video" controls playsinline preload="metadata"></video>';
     document.body.appendChild(lb);
     document.body.style.overflow = 'hidden';
+    const img = lb.querySelector('.lightbox-img');
+    const vid = lb.querySelector('.lightbox-video');
 
     function show(n) {
-      idx = (n + list.length) % list.length;
-      const id = list[idx];
+      // stop the sound of the slide we are leaving
+      vid.pause();
+      idx = (n + items.length) % items.length;
+      const m = items[idx];
+      lb.classList.toggle('is-video', m.kind === 'video');
       const cur = lb.querySelector('.lightbox-cur');
       if (cur) cur.textContent = String(idx + 1);
-      S.getBlobUrl(id).then(function (url) {
-        if (document.body.contains(lb) && url && list[idx] === id) lb.querySelector('.lightbox-img').src = url;
+      S.getBlobUrl(m.id).then(function (url) {
+        if (!document.body.contains(lb) || !url || items[idx] !== m) return;
+        if (m.kind === 'video') {
+          vid.src = url;
+          vid.play().catch(function () {});
+        } else {
+          img.src = url;
+        }
       }).catch(function () {});
     }
     function close() {
+      vid.pause();
       document.body.removeChild(lb);
       document.body.style.overflow = prevOverflow;
       window.removeEventListener('keydown', onKey, true);
@@ -172,8 +222,8 @@
     // Capture phase, so the dossier underneath does not also react to Esc / arrow keys
     function onKey(e) {
       if (e.key === 'Escape') { e.stopPropagation(); close(); }
-      else if (multi && e.key === 'ArrowLeft') { e.stopPropagation(); show(idx - 1); }
-      else if (multi && e.key === 'ArrowRight') { e.stopPropagation(); show(idx + 1); }
+      else if (multi && e.key === 'ArrowLeft') { e.preventDefault(); e.stopPropagation(); show(idx - 1); }
+      else if (multi && e.key === 'ArrowRight') { e.preventDefault(); e.stopPropagation(); show(idx + 1); }
     }
     lb.onclick = function (e) {
       if (e.target.closest('.lightbox-prev')) show(idx - 1);
@@ -304,8 +354,8 @@
     document.title = settings.siteTitle || 'Архив';
     document.getElementById('rail-brand').innerHTML = logoHtml;
     document.getElementById('mobile-brand').innerHTML = logoHtml;
-    hydrateImages(document.getElementById('rail-brand'));
-    hydrateImages(document.getElementById('mobile-brand'));
+    hydrateMedia(document.getElementById('rail-brand'));
+    hydrateMedia(document.getElementById('mobile-brand'));
     document.getElementById('footer-left').textContent = (settings.siteTitle || 'Архив') + ' · Просмотр PDF, DOCX и видео прямо на странице';
 
     // Sidebar primary nav
@@ -631,7 +681,7 @@
           : '') +
       '</section>';
 
-    hydrateImages(root);
+    hydrateMedia(root);
 
     const hs = root.querySelector('#hero-scroll');
     if (hs) hs.onclick = function () { root.querySelector('#catalog').scrollIntoView({ behavior: 'smooth' }); };
@@ -1153,7 +1203,8 @@
     const g = D.getGroup(it.group);
     const sg = D.getSubgroup(it.group, it.subgroup);
     const atts = it.attachments || [];
-    const media = mediaIds(it);
+    const media = mediaList(it);
+    const hasVideo = media.some(function (m) { return m.kind === 'video'; });
     const pdfAtt = atts.find(function (a) { return a.ext === 'pdf'; });
     const pptxAtt = atts.find(function (a) { return a.ext === 'pptx'; });
     const docxAtt = atts.find(function (a) { return a.ext === 'docx'; });
@@ -1208,7 +1259,7 @@
 
         body =
           (media.length
-            ? (it.photoIds && it.photoIds.length ? '<div class="block-label">Фотографии проекта (' + media.length + ')</div>' : '') +
+            ? (attachedMedia(it).length ? '<div class="block-label">' + (hasVideo ? 'Фото и видео проекта' : 'Фотографии проекта') + ' (' + media.length + ')</div>' : '') +
               carouselHtml(it, 'dossier')
             : '<div class="dossier-plate">' + coverHtml(it) + '</div>') +
           '<div class="meta-table">' +
@@ -1271,7 +1322,7 @@
 
       overlay.querySelector('#d-close').onclick = closeModal;
       overlay.querySelector('#d-close-2').onclick = closeModal;
-      hydrateImages(overlay);
+      hydrateMedia(overlay);
       overlay.querySelectorAll('[data-dtab]').forEach(function (b) {
         b.onclick = function () { activeTab = b.getAttribute('data-dtab'); renderDialog(); };
       });
@@ -1419,7 +1470,7 @@
     };
     const files = (base.attachments || []).slice();
     let coverImageId = base.coverImageId || '';
-    let photoIds = (base.photoIds || []).slice();
+    let media = attachedMedia(base).map(function (m) { return Object.assign({}, m); });
 
     function subOpts(gid, sid) {
       const g = D.getGroup(gid);
@@ -1470,9 +1521,9 @@
           '<div class="form-field full"><label>Описание</label><textarea id="f-desc" class="textarea">' + D.escapeHtml(base.description) + '</textarea></div>' +
           '<div class="form-field full"><label>Ссылка на видео (VK Видео / RuTube / YouTube)</label><input id="f-video" class="field" value="' + D.escapeHtml(base.videoUrl || '') + '" placeholder="https://vk.com/video-..."></div>' +
           '<div class="form-field full"><label>Обложка работы (PNG / JPG / WebP, необязательно)</label><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="file" id="f-cover-input" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="f-cover-pick">Загрузить обложку</button><span id="f-cover-status" style="font-size:12px;color:var(--ink-3);">' + (coverImageId ? 'Обложка загружена' : 'По умолчанию используется векторная схема') + '</span><button type="button" class="btn sm" id="f-cover-clear" style="display:' + (coverImageId ? 'inline-flex' : 'none') + ';">Убрать</button></div></div>' +
-          '<div class="form-field full"><label>Фотографии проекта (можно несколько)</label>' +
-            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="file" id="f-photos-input" accept="image/*" multiple style="display:none;"><button type="button" class="btn sm" id="f-photos-pick">' + V.icon('image', 14) + '<span>Добавить фото</span></button><span id="f-photos-status" style="font-size:12px;color:var(--ink-3);"></span></div>' +
-            '<div id="f-photos-list" class="photo-picker-list"></div>' +
+          '<div class="form-field full"><label>Фото и видео проекта (можно несколько; MP4, WebM, MOV)</label>' +
+            '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><input type="file" id="f-media-input" accept="image/*,video/*" multiple style="display:none;"><button type="button" class="btn sm" id="f-media-pick">' + V.icon('film', 14) + '<span>Добавить фото или видео</span></button><span id="f-media-status" style="font-size:12px;color:var(--ink-3);"></span></div>' +
+            '<div id="f-media-list" class="photo-picker-list"></div>' +
           '</div>' +
           '<div class="form-field full">' +
             '<label>Файлы: PDF (презентация), DOCX, PPTX, XLSX, ZIP</label>' +
@@ -1531,43 +1582,56 @@
       covClr.style.display = 'none';
     };
 
-    function renderPhotos() {
-      const list = overlay.querySelector('#f-photos-list');
-      const stat = overlay.querySelector('#f-photos-status');
+    function renderMedia() {
+      const list = overlay.querySelector('#f-media-list');
+      const stat = overlay.querySelector('#f-media-status');
       if (!list) return;
-      stat.textContent = photoIds.length ? photoIds.length + ' фото прикреплено' : '';
-      list.innerHTML = photoIds.map(function (id, i) {
-        return '<div class="photo-picker-thumb"><img data-idb-img="' + D.escapeHtml(id) + '" alt="Фото ' + (i + 1) + '">' +
-          '<button type="button" class="btn-icon plain photo-picker-rm" data-rm-photo="' + i + '" title="Удалить фото">' + V.icon('x', 12) + '</button></div>';
+      const clips = media.filter(function (m) { return m.kind === 'video'; }).length;
+      const pics = media.length - clips;
+      stat.textContent = media.length
+        ? [pics ? pics + ' фото' : '', clips ? clips + ' видео' : ''].filter(Boolean).join(' · ') + ' прикреплено'
+        : '';
+      list.innerHTML = media.map(function (m, i) {
+        const inner = m.kind === 'video'
+          ? '<video data-idb-video="' + D.escapeHtml(m.id) + '" preload="metadata" playsinline muted></video><span class="photo-picker-play">' + V.icon('play', 12) + '</span>'
+          : '<img data-idb-img="' + D.escapeHtml(m.id) + '" alt="Фото ' + (i + 1) + '">';
+        return '<div class="photo-picker-thumb' + (m.kind === 'video' ? ' is-video' : '') + '">' + inner +
+          '<button type="button" class="btn-icon plain photo-picker-rm" data-rm-media="' + i + '" title="Удалить">' + V.icon('x', 12) + '</button></div>';
       }).join('');
-      hydrateImages(list);
-      list.querySelectorAll('[data-rm-photo]').forEach(function (b) {
+      hydrateMedia(list);
+      list.querySelectorAll('[data-rm-media]').forEach(function (b) {
         b.onclick = function () {
-          const idx = Number(b.getAttribute('data-rm-photo'));
-          const rem = photoIds.splice(idx, 1)[0];
-          if (rem) S.removeFile(rem);
-          renderPhotos();
+          const rem = media.splice(Number(b.getAttribute('data-rm-media')), 1)[0];
+          if (rem) S.removeFile(rem.id);
+          renderMedia();
         };
       });
     }
 
-    const phPick = overlay.querySelector('#f-photos-pick');
-    const phInp = overlay.querySelector('#f-photos-input');
-    phPick.onclick = function () { phInp.click(); };
-    phInp.onchange = async function () {
-      for (let i = 0; i < phInp.files.length; i++) {
+    const mdPick = overlay.querySelector('#f-media-pick');
+    const mdInp = overlay.querySelector('#f-media-input');
+    mdPick.onclick = function () { mdInp.click(); };
+    mdInp.onchange = async function () {
+      let added = 0;
+      for (let i = 0; i < mdInp.files.length; i++) {
+        const file = mdInp.files[i];
+        if (!/^image\//.test(file.type || '') && !isVideoFile(file)) {
+          toast('Подходят только фото и видео: ' + file.name);
+          continue;
+        }
         try {
-          const rec = await S.putFile(phInp.files[i]);
-          photoIds.push(rec.id);
+          const rec = await S.putFile(file);
+          media.push({ id: rec.id, kind: isVideoFile(file) ? 'video' : 'image', name: rec.name });
+          added++;
         } catch (err) {
-          toast('Не удалось сохранить фото: ' + phInp.files[i].name);
+          toast('Не удалось сохранить файл: ' + file.name);
         }
       }
-      phInp.value = '';
-      renderPhotos();
-      if (photoIds.length) toast('Фотографии прикреплены');
+      mdInp.value = '';
+      renderMedia();
+      if (added) toast('Фото и видео прикреплены');
     };
-    renderPhotos();
+    renderMedia();
 
     async function handleFiles(fileList) {
       for (let i = 0; i < fileList.length; i++) {
@@ -1616,7 +1680,8 @@
         videoUrl: vUrl,
         videoLabel: vUrl ? (S.parseVideoEmbed(vUrl).provider + ' · видеоматериал') : '',
         coverImageId: coverImageId,
-        photoIds: photoIds,
+        media: media,
+        photoIds: media.filter(function (m) { return m.kind !== 'video'; }).map(function (m) { return m.id; }),
         attachments: files,
         stage: nextStage
       });
