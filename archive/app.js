@@ -19,6 +19,13 @@
     expanded: { engineering: true, it: true }
   };
 
+  const SORTS = [
+    { id: 'newest', label: 'Сначала новые' },
+    { id: 'oldest', label: 'Сначала старые' },
+    { id: 'title', label: 'По алфавиту' },
+    { id: 'code', label: 'По индексу' }
+  ];
+
   function closeMobileRail() {
     document.getElementById('rail').classList.remove('open');
     const bd = document.getElementById('rail-backdrop');
@@ -589,6 +596,19 @@
   }
 
   /* ================= CATALOG WORKSPACE ================= */
+  /* One labelled set of filter buttons; in a multi group several chips may be on at once */
+  function chipGroup(name, label, chips, selected, multi) {
+    return '<div class="chip-group" data-chip-group="' + name + '">' +
+      '<span class="chip-label">' + label + ':</span>' +
+      chips.map(function (c) {
+        const on = selected.indexOf(c.id) !== -1;
+        return '<button type="button" class="chip' + (on ? ' active' : '') + '" data-chip="' + D.escapeHtml(c.id) + '" aria-pressed="' + on + '">' +
+          D.escapeHtml(c.label) + (c.n != null ? '<span class="chip-n">' + c.n + '</span>' : '') + '</button>';
+      }).join('') +
+      (multi && selected.length ? '<button type="button" class="chip chip-clear" data-chip-clear>показать все</button>' : '') +
+    '</div>';
+  }
+
   function renderCatalogWorkspace(root) {
     const settings = D.getSettings();
     const prefs = D.getPrefs();
@@ -596,10 +616,15 @@
     const showHero = ui.group === 'all' && ui.subgroup === 'all' && !ui.text && ui.page === 1;
     const featured = D.visibleItems().find(function (x) { return x.featured; }) || D.visibleItems()[0];
     const fullList = D.filterItems(ui);
-    // chip counters: everything visible, ignoring the chosen statuses
-    const stageCounts = {};
-    D.STAGES.forEach(function (s) { stageCounts[s.id] = 0; });
-    D.visibleItems().forEach(function (it) { if (stageCounts[it.stage] != null) stageCounts[it.stage]++; });
+    // chip counters: everything visible, regardless of the chosen filters
+    const countBy = function (key) {
+      const m = {};
+      D.visibleItems().forEach(function (it) { m[it[key]] = (m[it[key]] || 0) + 1; });
+      return m;
+    };
+    const stageCounts = countBy('stage');
+    const yearCounts = countBy('year');
+    const nomCounts = countBy('nomination');
     const pageSize = Number(prefs.pageSize) || 10;
     const totalPages = Math.max(1, Math.ceil(fullList.length / pageSize));
     if (ui.page > totalPages) ui.page = totalPages;
@@ -729,17 +754,17 @@
         '</div>' +
         '<div class="filters-bar">' +
           '<div class="search-field">' + V.icon('search', 14) + '<input id="f-search" class="field" type="search" placeholder="Поиск по каталогу..." value="' + D.escapeHtml(ui.text) + '"></div>' +
-          '<select id="f-nom" class="select"><option value="all">Все форматы</option>' + D.NOMINATIONS.map(function (n) { return '<option value="' + D.escapeHtml(n) + '"' + (ui.nomination === n ? ' selected' : '') + '>' + D.escapeHtml(n) + '</option>'; }).join('') + '</select>' +
-          '<select id="f-year" class="select"><option value="all">Все годы</option>' + D.getYears().map(function (y) { return '<option value="' + y + '"' + (ui.year === y ? ' selected' : '') + '>' + y + '</option>'; }).join('') + '</select>' +
-          '<select id="f-sort" class="select"><option value="newest"' + (ui.sort === 'newest' ? ' selected' : '') + '>Сначала новые</option><option value="oldest"' + (ui.sort === 'oldest' ? ' selected' : '') + '>Сначала старые</option><option value="title"' + (ui.sort === 'title' ? ' selected' : '') + '>По алфавиту</option><option value="code"' + (ui.sort === 'code' ? ' selected' : '') + '>По индексу</option></select>' +
           '<button type="button" class="btn" id="f-reset">Сбросить</button>' +
         '</div>' +
-        '<div class="stage-chips" id="stage-chips">' +
-          '<span class="stage-chips-label">Статус:</span>' +
-          D.STAGES.map(function (s) {
-            return '<button type="button" class="stage-chip' + (ui.stages.indexOf(s.id) !== -1 ? ' active' : '') + '" data-stage="' + s.id + '">' + D.escapeHtml(s.label) + '<span class="stage-chip-n">' + (stageCounts[s.id] || 0) + '</span></button>';
-          }).join('') +
-          (ui.stages.length ? '<button type="button" class="stage-chip stage-chip-clear" data-stage-clear>показать все</button>' : '') +
+        '<div class="chip-row">' +
+          chipGroup('status', 'Статус', D.STAGES.map(function (s) { return { id: s.id, label: s.label, n: stageCounts[s.id] || 0 }; }), ui.stages, true) +
+        '</div>' +
+        '<div class="chip-row">' +
+          chipGroup('year', 'Год', [{ id: 'all', label: 'Все годы' }].concat(D.getYears().filter(function (y) { return yearCounts[y]; }).map(function (y) { return { id: y, label: y, n: yearCounts[y] }; })), [ui.year], false) +
+          chipGroup('sort', 'Сортировка', SORTS, [ui.sort], false) +
+        '</div>' +
+        '<div class="chip-row">' +
+          chipGroup('nom', 'Формат', [{ id: 'all', label: 'Все форматы' }].concat(D.NOMINATIONS.map(function (n) { return { id: n, label: n, n: nomCounts[n] || 0 }; })), [ui.nomination], false) +
         '</div>' +
         '<div style="margin-top:6px;">' + bodyHtml + '</div>' +
         (totalPages > 1
@@ -785,20 +810,20 @@
     root.querySelector('#view-table').onclick = function () { D.setPref('view', 'table'); };
     root.querySelector('#view-grid').onclick = function () { D.setPref('view', 'grid'); };
     root.querySelector('#f-search').oninput = function (e) { ui.text = e.target.value; ui.page = 1; renderCatalogListOnly(); };
-    root.querySelector('#f-nom').onchange = function (e) { ui.nomination = e.target.value; ui.page = 1; render(); };
-    root.querySelector('#f-year').onchange = function (e) { ui.year = e.target.value; ui.page = 1; render(); };
-    root.querySelectorAll('[data-stage]').forEach(function (b) {
-      b.onclick = function () {
-        const id = b.getAttribute('data-stage');
-        const i = ui.stages.indexOf(id);
-        if (i === -1) ui.stages.push(id); else ui.stages.splice(i, 1);
-        ui.page = 1;
-        render();
-      };
+    const chipActions = {
+      status: function (id) { const i = ui.stages.indexOf(id); if (i === -1) ui.stages.push(id); else ui.stages.splice(i, 1); },
+      year: function (id) { ui.year = id; },
+      nom: function (id) { ui.nomination = id; },
+      sort: function (id) { ui.sort = id; }
+    };
+    root.querySelectorAll('[data-chip-group]').forEach(function (grp) {
+      const act = chipActions[grp.getAttribute('data-chip-group')];
+      grp.querySelectorAll('[data-chip]').forEach(function (b) {
+        b.onclick = function () { act(b.getAttribute('data-chip')); ui.page = 1; render(); };
+      });
+      const clear = grp.querySelector('[data-chip-clear]');
+      if (clear) clear.onclick = function () { ui.stages = []; ui.page = 1; render(); };
     });
-    const stageClear = root.querySelector('[data-stage-clear]');
-    if (stageClear) stageClear.onclick = function () { ui.stages = []; ui.page = 1; render(); };
-    root.querySelector('#f-sort').onchange = function (e) { ui.sort = e.target.value; ui.page = 1; render(); };
     root.querySelector('#f-reset').onclick = function () {
       ui.text = ''; ui.group = 'all'; ui.subgroup = 'all'; ui.nomination = 'all'; ui.year = 'all'; ui.stages = []; ui.sort = 'newest'; ui.page = 1;
       render();

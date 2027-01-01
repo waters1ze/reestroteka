@@ -714,8 +714,11 @@
     list.sort(function (a, b) {
       if (sort === 'title') return a.title.localeCompare(b.title, 'ru');
       if (sort === 'code') return (b.code || '').localeCompare(a.code || '');
-      if (sort === 'oldest') return (a.updatedAt || '').localeCompare(b.updatedAt || '');
-      return (b.updatedAt || '').localeCompare(a.updatedAt || '');
+      // newest / oldest by update date; works changed on the same day are ordered by index
+      const byDate = (a.updatedAt || '').localeCompare(b.updatedAt || '');
+      const byCode = (a.code || '').localeCompare(b.code || '');
+      const dir = sort === 'oldest' ? 1 : -1;
+      return byDate !== 0 ? byDate * dir : byCode * dir;
     });
     return list;
   }
