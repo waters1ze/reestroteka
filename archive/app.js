@@ -325,6 +325,7 @@
     document.documentElement.setAttribute('data-theme', p.theme === 'dark' ? 'dark' : 'light');
     document.documentElement.setAttribute('data-density', p.density === 'compact' ? 'compact' : 'standard');
     document.documentElement.setAttribute('data-sidebar', p.sidebarCollapsed ? 'collapsed' : 'open');
+    document.documentElement.setAttribute('data-motion', p.reducedMotion ? 'reduced' : 'full');
   }
 
   function ensureOverlays() {
@@ -698,23 +699,58 @@
         '</div>' +
       '</section>';
 
-    const spotlightHtml = (showHero && featured)
-      ? '<section>' +
-          '<div class="rubricator-head"><span class="section-kicker">Избранная работа</span></div>' +
-          '<article class="spotlight" id="spotlight-card" tabindex="0">' +
-            '<div class="spotlight-media">' + coverHtml(featured) + '</div>' +
-            '<div class="spotlight-body">' +
-              '<div class="spotlight-meta">' + D.escapeHtml(D.getGroup(featured.group).short) + ' / ' + D.escapeHtml(D.getSubgroup(featured.group, featured.subgroup).name) + '</div>' +
-              '<h2>' + D.escapeHtml(featured.title) + '</h2>' +
-              '<p>' + D.escapeHtml(featured.summary) + '</p>' +
-              '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px;">' +
-                statusHtml(featured.stage) +
-                '<span style="font-size:13px;color:var(--ink-2);">' + D.escapeHtml(featured.author) + '</span>' +
-                mediaHintsHtml(featured) +
+    const bestItem = D.getBestItem();
+    const topItems = D.getTopItems();
+    const hasPublishedResults = Boolean(settings.resultsPublished && (bestItem || topItems.length));
+    const stats = D.getContestStats();
+    const deadlineLabel = settings.deadlineDate ? settings.deadlineDate.split('-').reverse().join('.') : '—';
+
+    const spotlightHtml = showHero
+      ? (hasPublishedResults
+          ? '<section>' +
+              '<div class="rubricator-head"><span class="section-kicker">Итоги · Выбор комиссии</span><span class="mono" style="font-size:11px;color:var(--accent);">Опубликовано</span></div>' +
+              (bestItem
+                ? '<article class="spotlight" id="spotlight-card" tabindex="0">' +
+                    '<div class="spotlight-media">' + coverHtml(bestItem) + '</div>' +
+                    '<div class="spotlight-body">' +
+                      '<div class="spotlight-meta">Лучшая работа · ' + D.escapeHtml(D.getGroup(bestItem.group).short) + ' / ' + D.escapeHtml(D.getSubgroup(bestItem.group, bestItem.subgroup).name) + '</div>' +
+                      '<h2>' + D.escapeHtml(bestItem.title) + '</h2>' +
+                      '<p>' + D.escapeHtml(bestItem.summary) + '</p>' +
+                      '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:4px;">' +
+                        statusHtml(bestItem.stage) +
+                        '<span style="font-size:13px;color:var(--ink-2);">' + D.escapeHtml(bestItem.author) + '</span>' +
+                        mediaHintsHtml(bestItem) +
+                      '</div>' +
+                    '</div>' +
+                  '</article>'
+                : '') +
+              (topItems.length
+                ? '<div class="top-list">' + topItems.map(function (ti, idx) {
+                    return (
+                      '<article class="top-card" data-open="' + D.escapeHtml(ti.id) + '" tabindex="0">' +
+                        '<span class="top-rank">ТОП ' + String(idx + 1).padStart(2, '0') + ' · ' + D.escapeHtml(D.getGroup(ti.group).short) + '</span>' +
+                        '<h3>' + D.escapeHtml(ti.title) + '</h3>' +
+                        '<div class="top-card-meta"><span>' + D.escapeHtml(ti.author) + '</span><span class="mono">' + (ti.score != null ? ti.score + ' б.' : D.escapeHtml(ti.year)) + '</span></div>' +
+                      '</article>'
+                    );
+                  }).join('') + '</div>'
+                : '') +
+            '</section>'
+          : '<section>' +
+              '<div class="rubricator-head"><span class="section-kicker">Этапы и сводка</span><span class="mono" style="font-size:11px;color:var(--ink-3);">Итоги появятся после решения комиссии</span></div>' +
+              '<div class="stages-band">' +
+                '<div class="stage-col"><span class="stage-num">01 · ПРИЁМ</span><span class="stage-title">Подача заявок</span><span class="stage-desc">Загрузка работы, документов PDF/DOCX, фото, видео и согласия на обработку данных.</span></div>' +
+                '<div class="stage-col"><span class="stage-num">02 · ПРОВЕРКА</span><span class="stage-title">Модерация</span><span class="stage-desc">Проверка комплектности материалов и допуск работы в открытый реестр.</span></div>' +
+                '<div class="stage-col"><span class="stage-num">03 · ОТБОР</span><span class="stage-title">Выбор комиссии</span><span class="stage-desc">Организаторы и модераторы формируют «Лучшую работу» и «Топ сезона».</span></div>' +
+                '<div class="stage-col"><span class="stage-num">04 · ИТОГИ</span><span class="stage-title">Публикация</span><span class="stage-desc">Утверждённые победители и топ автоматически появляются здесь на главной странице.</span></div>' +
               '</div>' +
-            '</div>' +
-          '</article>' +
-        '</section>'
+              '<div class="stats-strip">' +
+                '<div class="stat-mini"><span class="stat-mini-lbl">В архиве</span><span class="stat-mini-val">' + stats.publishedCount + '</span></div>' +
+                '<div class="stat-mini"><span class="stat-mini-lbl">Разделов</span><span class="stat-mini-val">' + stats.groupsCount + '</span></div>' +
+                '<div class="stat-mini"><span class="stat-mini-lbl">Участников</span><span class="stat-mini-val">' + stats.participantsCount + '</span></div>' +
+                '<div class="stat-mini"><span class="stat-mini-lbl">Приём до</span><span class="stat-mini-val" style="font-size:15px;">' + D.escapeHtml(deadlineLabel) + '</span></div>' +
+              '</div>' +
+            '</section>')
       : '';
 
     let heading = 'Все записи';
@@ -808,7 +844,7 @@
       else openForm();
     };
     const spot = root.querySelector('#spotlight-card');
-    if (spot && featured) spot.onclick = function () { openDossier(featured.id); };
+    if (spot && bestItem) spot.onclick = function () { openDossier(bestItem.id); };
 
     root.querySelectorAll('[data-rub-g]').forEach(function (b) {
       b.onclick = function () { goCatalog(b.getAttribute('data-rub-g'), b.getAttribute('data-rub-s') || 'all', true); };
@@ -960,6 +996,53 @@
             }).join('') +
           '</tbody></table></div>'
         : '<div class="empty-box">Очередь проверки пуста — все работы рассмотрены.</div>';
+    } else if (ui.modTab === 'results') {
+      const s = D.getSettings();
+      const bestId = s.bestItemId;
+      const topIds = Array.isArray(s.topItemIds) ? s.topItemIds : [];
+      const candidates = D.getItems().filter(function (x) { return ['published', 'featured', 'laureate'].indexOf(x.stage) !== -1; });
+      tabBody =
+        '<div class="results-banner">' +
+          '<div>' +
+            '<strong style="font-size:15px;">Статус итогов на главной: ' + (s.resultsPublished ? 'Опубликованы' : 'Скрыты (идёт приём/отбор)') + '</strong>' +
+            '<div style="font-size:12.5px;color:var(--ink-3);margin-top:3px;">Выберите одну «Лучшую работу» и до 6 работ в «Топ сезона», затем нажмите «Опубликовать итоги».</div>' +
+          '</div>' +
+          '<button type="button" class="btn ' + (s.resultsPublished ? '' : 'btn-solid') + '" id="res-toggle-pub">' +
+            (s.resultsPublished ? 'Скрыть итоги с главной' : 'Опубликовать итоги на главной') +
+          '</button>' +
+        '</div>' +
+        (topIds.length
+          ? '<div><div class="block-label">Порядок работ в «Топ сезона»</div><div style="display:flex;flex-direction:column;gap:8px;">' +
+              topIds.map(function (tid, idx) {
+                const ti = D.getItem(tid);
+                if (!ti) return '';
+                return '<div class="top-pick-row">' +
+                  '<span><span class="mono" style="color:var(--accent);margin-right:8px;">0' + (idx + 1) + '</span><strong>' + D.escapeHtml(ti.title) + '</strong> <span style="font-size:12px;color:var(--ink-3);">— ' + D.escapeHtml(ti.author) + '</span></span>' +
+                  '<div style="display:flex;gap:6px;">' +
+                    '<button type="button" class="btn-icon" data-top-mv="' + tid + '|-1"' + (idx === 0 ? ' disabled' : '') + '>' + V.icon('arrowUp', 13) + '</button>' +
+                    '<button type="button" class="btn-icon" data-top-mv="' + tid + '|1"' + (idx === topIds.length - 1 ? ' disabled' : '') + '>' + V.icon('arrowDown', 13) + '</button>' +
+                    '<button type="button" class="btn sm btn-danger" data-top-tog="' + tid + '">Убрать</button>' +
+                  '</div>' +
+                '</div>';
+              }).join('') +
+            '</div></div>'
+          : '') +
+        '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>Индекс</th><th>Работа</th><th>Автор</th><th>Оценка</th><th>Выбор</th></tr></thead><tbody>' +
+          candidates.map(function (it) {
+            const isBest = bestId === it.id;
+            const inTop = topIds.indexOf(it.id) !== -1;
+            return '<tr>' +
+              '<td class="mono">' + D.escapeHtml(it.code) + '</td>' +
+              '<td><strong>' + D.escapeHtml(it.title) + '</strong></td>' +
+              '<td>' + D.escapeHtml(it.author) + '</td>' +
+              '<td class="mono">' + (it.score != null ? it.score : '—') + '</td>' +
+              '<td><div style="display:flex;gap:6px;flex-wrap:wrap;">' +
+                '<button type="button" class="btn sm' + (isBest ? ' btn-solid' : '') + '" data-set-best="' + it.id + '">' + (isBest ? 'Лучшая (выбрана)' : 'Лучшая работа') + '</button>' +
+                '<button type="button" class="btn sm' + (inTop ? ' btn-solid' : '') + '" data-top-tog="' + it.id + '">' + (inTop ? 'В топе' : '+ В топ') + '</button>' +
+              '</div></td>' +
+            '</tr>';
+          }).join('') +
+        '</tbody></table></div>';
     } else {
       tabBody = pendingUsers.length
         ? '<div class="data-table-wrap"><table class="data-table"><thead><tr><th>ФИО</th><th>Логин</th><th>Подразделение</th><th>Дата</th><th>Действие</th></tr></thead><tbody>' +
@@ -991,6 +1074,7 @@
         '<button type="button" class="tab-btn' + (ui.modTab === 'notifs' ? ' active' : '') + '" data-mt="notifs">Уведомления (' + unread + ')</button>' +
         '<button type="button" class="tab-btn' + (ui.modTab === 'queue' ? ' active' : '') + '" data-mt="queue">Очередь проверки (' + queue.length + ')</button>' +
         '<button type="button" class="tab-btn' + (ui.modTab === 'users' ? ' active' : '') + '" data-mt="users">Участники на подтверждении (' + pendingUsers.length + ')</button>' +
+        '<button type="button" class="tab-btn' + (ui.modTab === 'results' ? ' active' : '') + '" data-mt="results">Итоги и топ</button>' +
       '</div>' +
       tabBody;
 
@@ -1017,6 +1101,35 @@
     });
     const mCsv = root.querySelector('#mod-export-csv');
     if (mCsv) mCsv.onclick = function () { downloadCsv(D.getItems(), 'archive-registry.csv'); };
+    const rPub = root.querySelector('#res-toggle-pub');
+    if (rPub) rPub.onclick = function () {
+      const cur = D.getSettings().resultsPublished;
+      if (!cur && !D.getBestItem() && !D.getTopItems().length) {
+        toast('Сначала отметьте хотя бы одну «Лучшую работу» или работу в топе');
+        return;
+      }
+      D.setResultsPublished(!cur);
+      toast(!cur ? 'Итоги опубликованы на главной странице' : 'Итоги скрыты с главной');
+    };
+    root.querySelectorAll('[data-set-best]').forEach(function (b) {
+      b.onclick = function () {
+        const id = b.getAttribute('data-set-best');
+        D.setBestItem(D.getSettings().bestItemId === id ? null : id);
+        toast('Выбор лучшей работы обновлён');
+      };
+    });
+    root.querySelectorAll('[data-top-tog]').forEach(function (b) {
+      b.onclick = function () {
+        const ok = D.toggleTopItem(b.getAttribute('data-top-tog'));
+        if (!ok) toast('В топе может быть не более 6 работ');
+      };
+    });
+    root.querySelectorAll('[data-top-mv]').forEach(function (b) {
+      b.onclick = function () {
+        const parts = b.getAttribute('data-top-mv').split('|');
+        D.moveTopItem(parts[0], Number(parts[1]));
+      };
+    });
   }
 
   /* ================= RULES WORKSPACE ================= */
@@ -1165,7 +1278,8 @@
             '<div class="form-field full"><label>Заголовок на главной</label><input id="as-hero-title" class="field" value="' + D.escapeHtml(settings.heroTitle) + '"></div>' +
             '<div class="form-field full"><label>Описание на главной</label><textarea id="as-hero-lead" class="textarea">' + D.escapeHtml(settings.heroLead) + '</textarea></div>' +
             '<div class="form-field"><label>Email редакции</label><input id="as-email" class="field" value="' + D.escapeHtml(settings.contactEmail || '') + '"></div>' +
-            '<div class="form-field"><label>Примечание в контактах</label><input id="as-cnote" class="field" value="' + D.escapeHtml(settings.contactNote || '') + '"></div>' +
+            '<div class="form-field"><label>Дедлайн приёма работ</label><input id="as-deadline" type="date" class="field" value="' + D.escapeHtml(settings.deadlineDate || '') + '"></div>' +
+            '<div class="form-field full"><label>Примечание в контактах</label><input id="as-cnote" class="field" value="' + D.escapeHtml(settings.contactNote || '') + '"></div>' +
             '<div class="form-field"><label>Главное фото на обложке (PNG / JPG / WebP)</label><div style="display:flex;gap:6px;flex-wrap:wrap;"><input type="file" id="as-hero-file" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="as-hero-pick">Загрузить фото</button>' + (settings.heroImageId ? '<button type="button" class="btn sm" id="as-hero-clear">Сбросить</button>' : '') + '</div></div>' +
             '<div class="form-field"><label>Логотип в боковой панели (PNG / SVG / WebP)</label><div style="display:flex;gap:6px;flex-wrap:wrap;"><input type="file" id="as-logo-file" accept="image/*" style="display:none;"><button type="button" class="btn sm" id="as-logo-pick">Загрузить логотип</button>' + (settings.logoImageId ? '<button type="button" class="btn sm" id="as-logo-clear">Сбросить</button>' : '') + '</div></div>' +
             '<div class="form-field"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="as-sub"' + (settings.allowSubmissions ? ' checked' : '') + '> Разрешить подачу работ участникам</label></div>' +
@@ -1290,6 +1404,7 @@
         heroTitle: root.querySelector('#as-hero-title').value.trim(),
         heroLead: root.querySelector('#as-hero-lead').value.trim(),
         contactEmail: root.querySelector('#as-email').value.trim(),
+        deadlineDate: root.querySelector('#as-deadline').value,
         contactNote: root.querySelector('#as-cnote').value.trim(),
         allowSubmissions: root.querySelector('#as-sub').checked,
         allowRegistration: root.querySelector('#as-reg').checked,
@@ -1411,7 +1526,7 @@
                 '</select></div>' +
                 '<div class="form-field"><label>Оценка (0–100)</label><input id="m-score" type="number" min="0" max="100" class="field" value="' + (it.score == null ? '' : it.score) + '" placeholder="—"></div>' +
                 '<div class="form-field full"><label>Комментарий</label><textarea id="m-note" class="textarea" style="min-height:64px;">' + D.escapeHtml(it.reviewNote || '') + '</textarea></div>' +
-                '<div class="form-field full"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="m-feat"' + (it.featured ? ' checked' : '') + '> Закрепить как «Избранную работу» на главной</label></div>' +
+                '<div class="form-field full"><label style="display:flex;align-items:center;gap:8px;cursor:pointer;"><input type="checkbox" id="m-feat"' + (D.getSettings().bestItemId === it.id ? ' checked' : '') + '> Отметить как «Лучшую работу» (появится после публикации итогов)</label></div>' +
               '</div>' +
               '<div><button type="button" class="btn btn-solid" id="m-save">' + V.icon('check', 14) + '<span>Сохранить решение</span></button></div>' +
             '</div>'
@@ -2061,6 +2176,8 @@
           '<div class="form-field full"><label>Записей на странице</label><select id="sp-size" class="select"><option value="6"' + (Number(p.pageSize) === 6 ? ' selected' : '') + '>6</option><option value="10"' + ((Number(p.pageSize) || 10) === 10 ? ' selected' : '') + '>10</option><option value="20"' + (Number(p.pageSize) === 20 ? ' selected' : '') + '>20</option><option value="50"' + (Number(p.pageSize) === 50 ? ' selected' : '') + '>50</option></select></div>' +
         '</div>' +
         '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="sp-col"' + (p.sidebarCollapsed ? ' checked' : '') + '> Свернуть левую панель навигации</label>' +
+        '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer;"><input type="checkbox" id="sp-mot"' + (p.reducedMotion ? ' checked' : '') + '> Упрощённый режим (отключить анимации для старых ПК)</label>' +
+        '<div style="font-size:12px;color:var(--ink-3);padding-top:4px;border-top:1px solid var(--border);">Режим данных: ' + (window.ArchiveApi && window.ArchiveApi.isApi() ? 'Сервер API (PostgreSQL + S3)' : 'Автономное демо (локально в браузере)') + '</div>' +
       '</div>' +
       '<div class="dialog-foot">' +
         '<span style="font-size:12px;color:var(--ink-3);">Сохраняется автоматически</span>' +
@@ -2077,6 +2194,7 @@
     overlay.querySelector('#sp-den').onchange = function (e) { D.setPref('density', e.target.value); };
     overlay.querySelector('#sp-size').onchange = function (e) { D.setPref('pageSize', Number(e.target.value)); ui.page = 1; };
     overlay.querySelector('#sp-col').onchange = function (e) { D.setPref('sidebarCollapsed', e.target.checked); };
+    overlay.querySelector('#sp-mot').onchange = function (e) { D.setPref('reducedMotion', e.target.checked); };
   }
 
   function render() {
@@ -2095,6 +2213,35 @@
 
   function handleHashRoute() {
     const h = location.hash || '';
+    if (h === '#admin') {
+      if (!D.isAdmin()) {
+        toast('Для доступа к админке требуется авторизация администратора');
+        if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+        openAuth('login');
+      } else {
+        goWorkspace('admin', 'groups');
+      }
+      return;
+    }
+    if (h === '#moderator') {
+      if (!D.isModerator()) {
+        toast('Для доступа к модерации требуется вход');
+        if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+        openAuth('login');
+      } else {
+        goWorkspace('moderator', 'notifs');
+      }
+      return;
+    }
+    if (h === '#my') {
+      if (!D.getCurrentUser()) {
+        if (window.history && history.replaceState) history.replaceState(null, '', location.pathname + location.search);
+        openAuth('login');
+      } else {
+        goWorkspace('my');
+      }
+      return;
+    }
     if (h.indexOf('#item=') === 0) {
       const code = decodeURIComponent(h.slice(6));
       const found = D.getItems().find(function (x) { return x.code === code || x.id === code; });
@@ -2148,6 +2295,9 @@
     });
     D.onChange(render);
     render();
+    if (window.ArchiveApi) {
+      window.ArchiveApi.detect();
+    }
     handleHashRoute();
   }
 

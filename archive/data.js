@@ -12,6 +12,10 @@
     logoImageId: '',
     contactEmail: 'hello@reestroteka.local',
     contactNote: 'По вопросам публикации, доступа и исправления записей пишите на электронную почту редакции.',
+    deadlineDate: '2027-05-30',
+    resultsPublished: false,
+    bestItemId: null,
+    topItemIds: [],
     rulesFormats: 'PDF (рекомендуется для презентаций и схем), DOCX (пояснительные записки и тексты), PPTX (слайды), XLSX/ZIP (приложения). Рекомендуемый объём одного файла — до 25 МБ.',
     rulesVideo: 'Видеозаписи не загружаются тяжёлым файлом — добавляется ссылка на VK Видео, RuTube или YouTube, после чего плеер встраивается прямо в карточку работы.',
     rulesReview: 'После отправки работа получает статус «На проверке» и попадает в уведомления модератору. После проверки она публикуется в архиве либо возвращается с комментарием на доработку.'
@@ -567,7 +571,8 @@
         view: 'table',
         density: 'standard',
         sidebarCollapsed: false,
-        pageSize: 10
+        pageSize: 10,
+        reducedMotion: false
       }
     };
   }
@@ -578,7 +583,11 @@
       if (raw) {
         const parsed = JSON.parse(raw);
         if (parsed && Array.isArray(parsed.groups) && Array.isArray(parsed.items)) {
-          return Object.assign(freshState(), parsed);
+          const base = freshState();
+          return Object.assign({}, base, parsed, {
+            settings: Object.assign({}, base.settings, parsed.settings || {}),
+            prefs: Object.assign({}, base.prefs, parsed.prefs || {})
+          });
         }
       }
     } catch (e) {}
@@ -968,13 +977,72 @@
       it.score = score === '' || score == null ? null : Math.max(0, Math.min(100, Number(score)));
       it.reviewNote = reviewNote || '';
       if (typeof featured === 'boolean') {
-        if (featured) state.items.forEach(function (x) { x.featured = false; });
-        it.featured = featured;
+        if (featured) {
+          state.settings.bestItemId = it.id;
+        } else if (state.settings.bestItemId === it.id) {
+          state.settings.bestItemId = null;
+        }
       }
       it.updatedAt = new Date().toISOString().slice(0, 10);
       logAction('Модерация № ' + it.code + ' → ' + getStage(stage).label);
       emit();
       return it;
+    },
+    setBestItem: function (id) {
+      state.settings.bestItemId = id || null;
+      if (id && state.settings.topItemIds.indexOf(id) !== -1) {
+        state.settings.topItemIds = state.settings.topItemIds.filter(function (x) { return x !== id; });
+      }
+      const it = id ? state.items.find(function (x) { return x.id === id; }) : null;
+      logAction(it ? ('Выбрана лучшая работа: № ' + it.code) : 'Снят выбор лучшей работы');
+      emit();
+    },
+    toggleTopItem: function (id) {
+      const list = Array.isArray(state.settings.topItemIds) ? state.settings.topItemIds.slice() : [];
+      const idx = list.indexOf(id);
+      if (idx !== -1) {
+        list.splice(idx, 1);
+      } else if (id !== state.settings.bestItemId) {
+        if (list.length >= 6) return false;
+        list.push(id);
+      }
+      state.settings.topItemIds = list;
+      emit();
+      return true;
+    },
+    moveTopItem: function (id, dir) {
+      const list = Array.isArray(state.settings.topItemIds) ? state.settings.topItemIds.slice() : [];
+      const idx = list.indexOf(id);
+      const next = idx + dir;
+      if (idx === -1 || next < 0 || next >= list.length) return;
+      const tmp = list[idx];
+      list[idx] = list[next];
+      list[next] = tmp;
+      state.settings.topItemIds = list;
+      emit();
+    },
+    setResultsPublished: function (flag) {
+      state.settings.resultsPublished = Boolean(flag);
+      logAction(flag ? 'Опубликованы итоги и топ на главной' : 'Итоги скрыты с главной страницы');
+      emit();
+    },
+    getBestItem: function () {
+      if (!state.settings.bestItemId) return null;
+      return state.items.find(function (x) { return x.id === state.settings.bestItemId; }) || null;
+    },
+    getTopItems: function () {
+      const ids = Array.isArray(state.settings.topItemIds) ? state.settings.topItemIds : [];
+      return ids.map(function (id) { return state.items.find(function (x) { return x.id === id; }); }).filter(Boolean);
+    },
+    getContestStats: function () {
+      const pub = state.items.filter(function (x) { return ['published', 'featured', 'laureate'].indexOf(x.stage) !== -1; }).length;
+      const parts = state.users.filter(function (u) { return u.role === 'participant' && u.approved; }).length;
+      return {
+        publishedCount: pub,
+        groupsCount: state.groups.length,
+        subgroupsCount: state.groups.reduce(function (acc, g) { return acc + (g.subgroups || []).length; }, 0),
+        participantsCount: parts
+      };
     },
     getNotifications: function () { return state.notifications.slice(); },
     unreadCount: function () { return state.notifications.filter(function (n) { return !n.read; }).length; },

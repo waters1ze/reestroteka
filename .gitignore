@@ -7,6 +7,13 @@ shared/
 assets/hero-light.jpg
 assets/hero-dark.jpg
 
+# Secrets & dependencies
+.env
+.env.*
+!.env.example
+node_modules/
+server/node_modules/
+
 # OS and editor artifacts
 .DS_Store
 Thumbs.db
