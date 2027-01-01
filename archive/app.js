@@ -55,25 +55,141 @@
     return V.plate(it.group, it.code);
   }
 
-  function openLightbox(imageId, title) {
+  /* Cover + attached photos as one slide list (cover goes first) */
+  function mediaIds(it) {
+    const ids = [];
+    if (it.coverImageId) ids.push(it.coverImageId);
+    (it.photoIds || []).forEach(function (id) { if (ids.indexOf(id) === -1) ids.push(id); });
+    return ids;
+  }
+
+  /* kind: 'card' (dots) | 'dossier' (thumbnail strip) */
+  function carouselHtml(it, kind) {
+    const ids = mediaIds(it);
+    if (!ids.length) return coverHtml(it);
+    const multi = ids.length > 1;
+    const slides = ids.map(function (id, i) {
+      return '<div class="carousel-slide' + (i === 0 ? ' active' : '') + '" data-slide="' + i + '">' +
+        '<img data-idb-img="' + D.escapeHtml(id) + '" alt="' + D.escapeHtml(it.title) + ' — фото ' + (i + 1) + '"></div>';
+    }).join('');
+    const nav = multi
+      ? '<button type="button" class="carousel-btn carousel-prev" data-slide-go="-1" aria-label="Предыдущее фото">' + V.icon('chevronRight', 16) + '</button>' +
+        '<button type="button" class="carousel-btn carousel-next" data-slide-go="1" aria-label="Следующее фото">' + V.icon('chevronRight', 16) + '</button>' +
+        '<span class="carousel-count mono"><span class="carousel-cur">1</span> / ' + ids.length + '</span>'
+      : '';
+    const dots = (multi && kind !== 'dossier' && ids.length <= 8)
+      ? '<div class="carousel-dots">' + ids.map(function (_, i) {
+          return '<button type="button" class="carousel-dot' + (i === 0 ? ' active' : '') + '" data-slide-to="' + i + '" aria-label="Фото ' + (i + 1) + '"></button>';
+        }).join('') + '</div>'
+      : '';
+    const thumbs = (multi && kind === 'dossier')
+      ? '<div class="carousel-thumbs">' + ids.map(function (id, i) {
+          return '<button type="button" class="carousel-thumb' + (i === 0 ? ' active' : '') + '" data-slide-to="' + i + '" aria-label="Фото ' + (i + 1) + '"><img data-idb-img="' + D.escapeHtml(id) + '" alt=""></button>';
+        }).join('') + '</div>'
+      : '';
+    return '<div class="carousel carousel-' + kind + (multi ? ' is-multi' : '') + '" data-carousel>' +
+      '<div class="carousel-viewport">' + slides + nav + dots + '</div>' + thumbs +
+    '</div>';
+  }
+
+  /* Arrows, dots, thumbnails and touch swipe; onSlideClick(ids, index) opens the full-screen viewer */
+  function initCarousels(scope, onSlideClick) {
+    (scope || document).querySelectorAll('[data-carousel]').forEach(function (car) {
+      const slides = Array.prototype.slice.call(car.querySelectorAll('[data-slide]'));
+      const jumpers = Array.prototype.slice.call(car.querySelectorAll('[data-slide-to]'));
+      const cur = car.querySelector('.carousel-cur');
+      const ids = slides.map(function (s) { return s.querySelector('img').getAttribute('data-idb-img'); });
+      let idx = 0;
+      let startX = null;
+      let swiped = false;
+
+      function go(n) {
+        idx = (n + slides.length) % slides.length;
+        slides.forEach(function (s, i) { s.classList.toggle('active', i === idx); });
+        jumpers.forEach(function (b, i) { b.classList.toggle('active', i === idx); });
+        if (cur) cur.textContent = String(idx + 1);
+      }
+
+      car.querySelectorAll('[data-slide-go]').forEach(function (b) {
+        b.onclick = function (e) { e.stopPropagation(); go(idx + Number(b.getAttribute('data-slide-go'))); };
+      });
+      jumpers.forEach(function (b) {
+        b.onclick = function (e) { e.stopPropagation(); go(Number(b.getAttribute('data-slide-to'))); };
+      });
+      // Keep Enter on the carousel buttons from triggering the card's own Enter handler
+      car.onkeydown = function (e) { e.stopPropagation(); };
+      car.addEventListener('touchstart', function (e) { swiped = false; startX = e.touches[0].clientX; }, { passive: true });
+      car.addEventListener('touchend', function (e) {
+        if (startX == null) return;
+        const dx = e.changedTouches[0].clientX - startX;
+        startX = null;
+        if (Math.abs(dx) > 40) {
+          swiped = true;
+          setTimeout(function () { swiped = false; }, 350);
+          go(idx + (dx < 0 ? 1 : -1));
+        }
+      });
+      car.onclick = function (e) {
+        if (swiped) { swiped = false; e.stopPropagation(); return; }
+        if (onSlideClick && !e.target.closest('button')) onSlideClick(ids, idx);
+      };
+    });
+  }
+
+  /* Full-screen viewer: arrows, ← / → keys, Esc, swipe */
+  function openLightbox(ids, start, title) {
+    const list = ids.slice();
+    let idx = Math.max(0, Math.min(list.length - 1, start || 0));
+    const multi = list.length > 1;
+    const prevOverflow = document.body.style.overflow;
     const lb = document.createElement('div');
-    lb.className = 'lightbox';
+    lb.className = 'lightbox' + (multi ? ' is-multi' : '');
     lb.innerHTML =
       '<button type="button" class="btn-icon lightbox-close" aria-label="Закрыть">' + V.icon('x', 18) + '</button>' +
+      (multi
+        ? '<button type="button" class="btn-icon lightbox-nav lightbox-prev" aria-label="Предыдущее фото">' + V.icon('chevronRight', 22) + '</button>' +
+          '<button type="button" class="btn-icon lightbox-nav lightbox-next" aria-label="Следующее фото">' + V.icon('chevronRight', 22) + '</button>' +
+          '<span class="lightbox-count mono"><span class="lightbox-cur">' + (idx + 1) + '</span> / ' + list.length + '</span>'
+        : '') +
       '<img class="lightbox-img" alt="' + D.escapeHtml(title || 'Фото проекта') + '">';
     document.body.appendChild(lb);
     document.body.style.overflow = 'hidden';
+
+    function show(n) {
+      idx = (n + list.length) % list.length;
+      const id = list[idx];
+      const cur = lb.querySelector('.lightbox-cur');
+      if (cur) cur.textContent = String(idx + 1);
+      S.getBlobUrl(id).then(function (url) {
+        if (document.body.contains(lb) && url && list[idx] === id) lb.querySelector('.lightbox-img').src = url;
+      }).catch(function () {});
+    }
     function close() {
       document.body.removeChild(lb);
-      document.body.style.overflow = '';
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey, true);
     }
-    lb.onclick = function (e) { if (e.target === lb || e.target.classList.contains('lightbox-close')) close(); };
-    document.addEventListener('keydown', function esc(e) {
-      if (e.key === 'Escape') { close(); document.removeEventListener('keydown', esc); }
+    // Capture phase, so the dossier underneath does not also react to Esc / arrow keys
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      else if (multi && e.key === 'ArrowLeft') { e.stopPropagation(); show(idx - 1); }
+      else if (multi && e.key === 'ArrowRight') { e.stopPropagation(); show(idx + 1); }
+    }
+    lb.onclick = function (e) {
+      if (e.target.closest('.lightbox-prev')) show(idx - 1);
+      else if (e.target.closest('.lightbox-next')) show(idx + 1);
+      else if (e.target === lb || e.target.closest('.lightbox-close')) close();
+    };
+    let startX = null;
+    lb.addEventListener('touchstart', function (e) { startX = e.touches[0].clientX; }, { passive: true });
+    lb.addEventListener('touchend', function (e) {
+      if (startX == null) return;
+      const dx = e.changedTouches[0].clientX - startX;
+      startX = null;
+      if (multi && Math.abs(dx) > 40) show(idx + (dx < 0 ? 1 : -1));
     });
-    S.getBlobUrl(imageId).then(function (url) {
-      if (document.body.contains(lb) && url) lb.querySelector('.lightbox-img').src = url;
-    }).catch(function () {});
+    window.addEventListener('keydown', onKey, true);
+    show(idx);
   }
 
   let overlay = null;
@@ -470,7 +586,7 @@
               const sg = D.getSubgroup(it.group, it.subgroup);
               return (
                 '<article class="m-card" data-open="' + D.escapeHtml(it.id) + '" tabindex="0">' +
-                  '<div class="m-card-plate">' + coverHtml(it) + '</div>' +
+                  '<div class="m-card-plate">' + carouselHtml(it, 'card') + '</div>' +
                   '<div class="m-card-body">' +
                     '<div class="m-card-top"><span class="m-card-cat">' + D.escapeHtml(g.num + ' · ' + sg.name) + '</span>' + statusHtml(it.stage) + '</div>' +
                     '<h3 class="m-card-title">' + D.escapeHtml(it.title) + '</h3>' +
@@ -555,6 +671,7 @@
       el.onclick = function () { openDossier(el.getAttribute('data-open')); };
       el.onkeydown = function (e) { if (e.key === 'Enter') openDossier(el.getAttribute('data-open')); };
     });
+    initCarousels(root);
   }
 
   function renderCatalogListOnly() {
@@ -1036,6 +1153,7 @@
     const g = D.getGroup(it.group);
     const sg = D.getSubgroup(it.group, it.subgroup);
     const atts = it.attachments || [];
+    const media = mediaIds(it);
     const pdfAtt = atts.find(function (a) { return a.ext === 'pdf'; });
     const pptxAtt = atts.find(function (a) { return a.ext === 'pptx'; });
     const docxAtt = atts.find(function (a) { return a.ext === 'docx'; });
@@ -1089,7 +1207,10 @@
               : '');
 
         body =
-          '<div class="dossier-plate">' + coverHtml(it) + '</div>' +
+          (media.length
+            ? (it.photoIds && it.photoIds.length ? '<div class="block-label">Фотографии проекта (' + media.length + ')</div>' : '') +
+              carouselHtml(it, 'dossier')
+            : '<div class="dossier-plate">' + coverHtml(it) + '</div>') +
           '<div class="meta-table">' +
             '<div class="meta-cell"><div class="meta-label">Автор(ы)</div><div class="meta-val">' + D.escapeHtml(it.author) + '</div></div>' +
             '<div class="meta-cell"><div class="meta-label">Подразделение</div><div class="meta-val">' + D.escapeHtml(it.unit || '—') + '</div></div>' +
@@ -1098,13 +1219,6 @@
           '</div>' +
           '<div><div class="block-label">Описание</div><p style="margin:0;font-size:14.5px;line-height:1.68;color:var(--ink-2);">' + D.escapeHtml(it.description || it.summary) + '</p></div>' +
           ((it.tags && it.tags.length) ? '<div class="tag-line">' + it.tags.map(function (t) { return '<span class="tag-item">' + D.escapeHtml(t) + '</span>'; }).join('') + '</div>' : '') +
-          ((it.photoIds && it.photoIds.length)
-            ? '<div><div class="block-label">Фотографии проекта (' + it.photoIds.length + ')</div><div class="photo-gallery">' +
-                it.photoIds.map(function (id, i) {
-                  return '<button type="button" class="photo-gallery-thumb" data-lightbox="' + D.escapeHtml(id) + '" title="Открыть фото"><img data-idb-img="' + D.escapeHtml(id) + '" alt="Фото проекта ' + (i + 1) + '"></button>';
-                }).join('') +
-              '</div></div>'
-            : '') +
           '<div><div class="block-label">Файлы и материалы (просмотр прямо на сайте)</div>' + filesHtml + '</div>' +
           modBlock;
       } else if (activeTab === 'pres') {
@@ -1164,9 +1278,7 @@
       overlay.querySelectorAll('[data-jump-tab]').forEach(function (b) {
         b.onclick = function () { activeTab = b.getAttribute('data-jump-tab'); renderDialog(); };
       });
-      overlay.querySelectorAll('[data-lightbox]').forEach(function (b) {
-        b.onclick = function () { openLightbox(b.getAttribute('data-lightbox'), it.title); };
-      });
+      initCarousels(overlay, function (ids, i) { openLightbox(ids, i, it.title); });
 
       // Async mount clean custom PDF / Slide / PPTX viewer (zero browser toolbar!)
       if (activeTab === 'pres') {
