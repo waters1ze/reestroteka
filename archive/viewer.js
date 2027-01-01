@@ -52,6 +52,17 @@
     let mode = 'slide'; // 'slide' | 'feed'
     let wheelLock = false;
     let touchStartX = null;
+    const preloaded = {};
+
+    function preloadAdjacent(center) {
+      [center - 1, center + 1].forEach(function (n) {
+        if (n >= 0 && n < pages.length && pages[n] && !preloaded[n]) {
+          const im = new Image();
+          im.src = pages[n];
+          preloaded[n] = true;
+        }
+      });
+    }
 
     container.innerHTML =
       '<div class="cv-wrap" id="cv-wrap">' +
@@ -67,8 +78,11 @@
               : '') +
           '</div>' +
         '</div>' +
-        '<div class="cv-stage" id="cv-stage" tabindex="0">' +
-          '<div class="cv-loading">Подготовка страниц...</div>' +
+        '<div class="cv-stage-outer">' +
+          '<div class="cv-stage" id="cv-stage" tabindex="0">' +
+            '<div class="cv-loading">Подготовка страниц...</div>' +
+          '</div>' +
+          '<div class="cv-progress-rail" aria-hidden="true"><div class="cv-progress-fill" id="cv-progress"></div></div>' +
         '</div>' +
         '<div class="cv-bar">' +
           '<div class="cv-bar-group">' +
@@ -89,6 +103,7 @@
     const wrap = container.querySelector('#cv-wrap');
     const stage = container.querySelector('#cv-stage');
     const counter = container.querySelector('#cv-counter');
+    const progressFill = container.querySelector('#cv-progress');
     const prevBtn = container.querySelector('#cv-prev');
     const nextBtn = container.querySelector('#cv-next');
     const zoomLbl = container.querySelector('#cv-zoom');
@@ -96,9 +111,23 @@
     // Flip left arrow visually
     prevBtn.querySelector('svg').style.transform = 'rotate(180deg)';
 
-    function drawStage() {
+    function updateProgress(ratio) {
+      if (!progressFill) return;
+      const pct = Math.max(0, Math.min(1, ratio));
+      progressFill.style.transform = 'scaleY(' + pct.toFixed(4) + ')';
+    }
+
+    function bumpCounter() {
+      counter.classList.remove('is-bump');
+      // Force reflow so rapid page flips restart the transition cleanly
+      void counter.offsetWidth;
+      counter.classList.add('is-bump');
+    }
+
+    function drawStage(withBump) {
       if (!pages.length) return;
       counter.textContent = pad2(idx + 1) + ' / ' + pad2(pages.length);
+      if (withBump) bumpCounter();
       prevBtn.disabled = idx <= 0 || mode === 'feed';
       nextBtn.disabled = idx >= pages.length - 1 || mode === 'feed';
       zoomLbl.textContent = Math.round(zoom * 100) + '%';
@@ -109,6 +138,7 @@
 
       if (mode === 'slide') {
         stage.classList.remove('is-feed');
+        updateProgress(pages.length > 1 ? (idx + 1) / pages.length : 1);
         const imgCls = zoom > 1.01 ? 'cv-page-img is-zoomed' : 'cv-page-img is-fit';
         stage.innerHTML =
           '<div class="cv-slide-shell">' +
@@ -130,8 +160,15 @@
         if (zL) zL.onclick = function () { step(-1); };
         if (zR) zR.onclick = function () { step(1); };
         stage.querySelectorAll('[data-goto]').forEach(function (d) {
-          d.onclick = function () { idx = Number(d.getAttribute('data-goto')); drawStage(); };
+          d.onclick = function () {
+            const next = Number(d.getAttribute('data-goto'));
+            if (next !== idx) {
+              idx = next;
+              drawStage(true);
+            }
+          };
         });
+        preloadAdjacent(idx);
       } else {
         stage.classList.add('is-feed');
         stage.innerHTML =
@@ -145,22 +182,30 @@
               );
             }).join('') +
           '</div>';
+        const maxScroll = stage.scrollHeight - stage.clientHeight;
+        updateProgress(maxScroll > 0 ? stage.scrollTop / maxScroll : 1);
       }
     }
+
+    stage.addEventListener('scroll', function () {
+      if (mode !== 'feed') return;
+      const maxScroll = stage.scrollHeight - stage.clientHeight;
+      updateProgress(maxScroll > 0 ? stage.scrollTop / maxScroll : 1);
+    }, { passive: true });
 
     function step(delta) {
       if (mode !== 'slide' || !pages.length) return;
       const next = Math.max(0, Math.min(pages.length - 1, idx + delta));
       if (next !== idx) {
         idx = next;
-        drawStage();
+        drawStage(true);
       }
     }
 
     prevBtn.onclick = function () { step(-1); };
     nextBtn.onclick = function () { step(1); };
-    container.querySelector('#cv-zin').onclick = function () { zoom = Math.min(1.8, +(zoom + 0.15).toFixed(2)); drawStage(); };
-    container.querySelector('#cv-zout').onclick = function () { zoom = Math.max(0.6, +(zoom - 0.15).toFixed(2)); drawStage(); };
+    container.querySelector('#cv-zin').onclick = function () { zoom = Math.min(1.8, +(zoom + 0.15).toFixed(2)); drawStage(false); };
+    container.querySelector('#cv-zout').onclick = function () { zoom = Math.max(0.6, +(zoom - 0.15).toFixed(2)); drawStage(false); };
     container.querySelector('#cv-fs').onclick = function () {
       if (document.fullscreenElement === wrap) {
         document.exitFullscreen().catch(function () {});
@@ -171,7 +216,7 @@
       }
     };
     wrap.querySelectorAll('[data-cmode]').forEach(function (b) {
-      b.onclick = function () { mode = b.getAttribute('data-cmode'); drawStage(); };
+      b.onclick = function () { mode = b.getAttribute('data-cmode'); drawStage(false); };
     });
 
     // Smooth mouse-wheel page turning in Slide mode
@@ -212,7 +257,7 @@
     }, { passive: true });
 
     if (pages.length) {
-      drawStage();
+      drawStage(false);
       return;
     }
 
@@ -222,13 +267,14 @@
         if (ld) ld.textContent = 'Подготовка страниц: ' + cur + ' / ' + total;
       }).then(function (imgs) {
         pages = imgs;
-        drawStage();
+        drawStage(false);
       }).catch(function () {
         // Offline/blocked CDN fallback: hide browser chrome cleanly via hash params
         const cleanUrl = opts.pdfUrl + '#toolbar=0&navpanes=0&scrollbar=0&view=FitH';
         stage.innerHTML =
           '<iframe class="viewer-frame" src="' + cleanUrl + '" title="PDF предпросмотр" style="border:none;"></iframe>';
         counter.textContent = 'PDF';
+        updateProgress(1);
       });
     }
   }

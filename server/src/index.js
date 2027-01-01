@@ -411,6 +411,65 @@ app.post('/api/items', async (req, reply) => {
   return reply.code(201).send({ id, code, stage: safeStage });
 });
 
+app.patch('/api/items/:id', async (req, reply) => {
+  if (!requireAuth(req, reply)) return;
+  const curRes = await query('SELECT * FROM items WHERE id = $1', [req.params.id]);
+  const cur = curRes.rows[0];
+  if (!cur) return reply.code(404).send({ error: 'Запись не найдена' });
+  const allowed = req.user.role === 'admin' || req.user.role === 'moderator' || req.user.id === cur.owner_id;
+  if (!allowed) return reply.code(403).send({ error: 'Недостаточно прав' });
+
+  const patchSchema = itemSchema.partial();
+  const parsed = patchSchema.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'Проверьте поля формы' });
+  const d = parsed.data;
+  const isStaff = req.user.role === 'moderator' || req.user.role === 'admin';
+  const nextStage = d.stage
+    ? (isStaff ? d.stage : (d.stage === 'review' ? 'review' : (['published', 'featured', 'laureate'].includes(cur.stage) ? cur.stage : 'draft')))
+    : cur.stage;
+  const nextVideo = d.videoUrl !== undefined ? sanitizeExternalUrl(d.videoUrl) : cur.video_url;
+  const consentAt = d.pdConsentAccepted && !cur.pd_consent_at ? new Date() : cur.pd_consent_at;
+
+  await query(
+    `UPDATE items
+     SET title=$1, group_id=$2, subgroup_id=$3, nomination=$4, year=$5, stage=$6,
+         author=$7, unit=$8, mentor=$9, summary=$10, description=$11, tags=$12,
+         video_url=$13, pd_consent_at=$14, updated_at=NOW()
+     WHERE id=$15`,
+    [
+      d.title ?? cur.title,
+      d.group ?? cur.group_id,
+      d.subgroup ?? cur.subgroup_id,
+      d.nomination ?? cur.nomination,
+      d.year ?? cur.year,
+      nextStage,
+      d.author ?? cur.author,
+      d.unit ?? cur.unit,
+      d.mentor ?? cur.mentor,
+      d.summary ?? cur.summary,
+      d.description ?? cur.description,
+      d.tags ? JSON.stringify(d.tags) : JSON.stringify(Array.isArray(cur.tags) ? cur.tags : []),
+      nextVideo,
+      consentAt,
+      cur.id
+    ]
+  );
+
+  if (d.pdConsentAccepted && !cur.pd_consent_at) {
+    const sRow = (await query('SELECT pd_consent_version FROM site_settings WHERE id = 1')).rows[0];
+    await query(
+      'INSERT INTO pd_consents (user_id, item_id, consent_version, ip_address, user_agent) VALUES ($1,$2,$3,$4,$5)',
+      [req.user.id, cur.id, sRow?.pd_consent_version || 'v1', req.ip || '', String(req.headers['user-agent'] || '').slice(0, 240)]
+    );
+  }
+  if (nextStage === 'review' && cur.stage !== 'review') {
+    await pushNotification('revision', 'Обновлённая работа на проверке', `«${d.title ?? cur.title}» — ${d.author ?? cur.author}`, cur.id, null);
+  }
+  await invalidatePublicCache();
+  await audit(req, `Обновлена запись № ${cur.code}`);
+  return { ok: true, id: cur.id, stage: nextStage };
+});
+
 app.delete('/api/items/:id', async (req, reply) => {
   if (!requireAuth(req, reply)) return;
   const res = await query('SELECT * FROM items WHERE id = $1', [req.params.id]);
@@ -670,6 +729,100 @@ app.post('/api/admin/groups', async (req, reply) => {
   return reply.code(201).send({ id });
 });
 
+app.patch('/api/admin/groups/:id', async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const schema = z.object({ name: z.string().min(2).max(120), short: z.string().max(40).optional() });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'Введите название группы' });
+  const res = await query('UPDATE groups SET name=$1, short=$2 WHERE id=$3 RETURNING id', [parsed.data.name, parsed.data.short || parsed.data.name.slice(0, 18), req.params.id]);
+  if (!res.rows.length) return reply.code(404).send({ error: 'Группа не найдена' });
+  await invalidatePublicCache();
+  await audit(req, `Переименована группа: ${parsed.data.name}`);
+  return { ok: true };
+});
+
+app.put('/api/admin/groups/reorder', async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const schema = z.object({ ids: z.array(z.string().min(1)).min(1).max(50) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'Некорректный порядок групп' });
+  for (let i = 0; i < parsed.data.ids.length; i++) {
+    await query('UPDATE groups SET sort_order=$1, num=$2 WHERE id=$3', [i, String(i + 1).padStart(2, '0'), parsed.data.ids[i]]);
+  }
+  await invalidatePublicCache();
+  return { ok: true };
+});
+
+app.delete('/api/admin/groups/:id', async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const all = (await query('SELECT id FROM groups ORDER BY sort_order, id')).rows;
+  if (all.length <= 1) return reply.code(400).send({ error: 'Нельзя удалить последнюю группу' });
+  const fallback = all.find((g) => g.id !== req.params.id);
+  if (!fallback) return reply.code(404).send({ error: 'Группа не найдена' });
+  const fbSub = (await query('SELECT id FROM subgroups WHERE group_id=$1 ORDER BY sort_order LIMIT 1', [fallback.id])).rows[0];
+  await query('UPDATE items SET group_id=$1, subgroup_id=$2 WHERE group_id=$3', [fallback.id, fbSub ? fbSub.id : '', req.params.id]);
+  await query('DELETE FROM groups WHERE id=$1', [req.params.id]);
+  const remain = (await query('SELECT id FROM groups ORDER BY sort_order, id')).rows;
+  for (let i = 0; i < remain.length; i++) {
+    await query('UPDATE groups SET sort_order=$1, num=$2 WHERE id=$3', [i, String(i + 1).padStart(2, '0'), remain[i].id]);
+  }
+  await invalidatePublicCache();
+  await audit(req, `Удалена группа: ${req.params.id}`);
+  return { ok: true };
+});
+
+app.post('/api/admin/groups/:id/subgroups', async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const schema = z.object({ name: z.string().min(2).max(120) });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'Введите название подгруппы' });
+  const cnt = (await query('SELECT COUNT(*)::int AS cnt FROM subgroups WHERE group_id=$1', [req.params.id])).rows[0].cnt;
+  const id = randomId('sg');
+  await query('INSERT INTO subgroups (id, group_id, sort_order, name) VALUES ($1,$2,$3,$4)', [id, req.params.id, cnt, parsed.data.name]);
+  await invalidatePublicCache();
+  await audit(req, `Добавлена подгруппа: ${parsed.data.name}`);
+  return reply.code(201).send({ id });
+});
+
+app.delete('/api/admin/subgroups/:id', async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const sg = (await query('SELECT id, group_id, name FROM subgroups WHERE id=$1', [req.params.id])).rows[0];
+  if (!sg) return reply.code(404).send({ error: 'Подгруппа не найдена' });
+  const siblings = (await query('SELECT id FROM subgroups WHERE group_id=$1 ORDER BY sort_order', [sg.group_id])).rows;
+  if (siblings.length <= 1) return reply.code(400).send({ error: 'В группе должна оставаться минимум одна подгруппа' });
+  const fb = siblings.find((x) => x.id !== sg.id);
+  await query('UPDATE items SET subgroup_id=$1 WHERE subgroup_id=$2', [fb.id, sg.id]);
+  await query('DELETE FROM subgroups WHERE id=$1', [sg.id]);
+  await invalidatePublicCache();
+  await audit(req, `Удалена подгруппа: ${sg.name}`);
+  return { ok: true };
+});
+
+app.post('/api/admin/users', async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  const schema = z.object({
+    name: z.string().min(2).max(140),
+    login: z.string().min(3).max(60).regex(/^[a-zA-Z0-9._-]+$/),
+    password: z.string().min(6).max(200),
+    email: z.string().email().max(160).optional().or(z.literal('')),
+    unit: z.string().max(140).optional().default(''),
+    role: z.enum(['participant', 'moderator', 'admin']).default('participant')
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) return reply.code(400).send({ error: 'Проверьте данные нового аккаунта' });
+  const d = parsed.data;
+  const exists = await query('SELECT id FROM users WHERE LOWER(login)=LOWER($1)', [d.login]);
+  if (exists.rows.length) return reply.code(409).send({ error: 'Логин уже используется' });
+  const id = randomId('u');
+  await query(
+    `INSERT INTO users (id, login, email, password_hash, name, unit, role, approved)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,TRUE)`,
+    [id, d.login.trim(), d.email ? d.email.trim() : null, hashPassword(d.password), d.name.trim(), d.unit.trim(), d.role]
+  );
+  await audit(req, `Создан пользователь: ${d.name.trim()} (${d.role})`);
+  return reply.code(201).send({ id });
+});
+
 app.patch('/api/admin/users/:id', async (req, reply) => {
   if (!requireAdmin(req, reply)) return;
   const schema = z.object({
@@ -682,6 +835,16 @@ app.patch('/api/admin/users/:id', async (req, reply) => {
   if (!cur) return reply.code(404).send({ error: 'Пользователь не найден' });
   await query('UPDATE users SET role = $1, approved = $2 WHERE id = $3', [parsed.data.role ?? cur.role, parsed.data.approved ?? cur.approved, req.params.id]);
   await audit(req, `Обновлён пользователь: ${cur.name}`);
+  return { ok: true };
+});
+
+app.delete('/api/admin/users/:id', async (req, reply) => {
+  if (!requireAdmin(req, reply)) return;
+  if (req.params.id === req.user.id) return reply.code(400).send({ error: 'Нельзя удалить текущий активный аккаунт' });
+  const cur = (await query('SELECT name FROM users WHERE id=$1', [req.params.id])).rows[0];
+  if (!cur) return reply.code(404).send({ error: 'Пользователь не найден' });
+  await query('DELETE FROM users WHERE id=$1', [req.params.id]);
+  await audit(req, `Удалён пользователь: ${cur.name}`);
   return { ok: true };
 });
 
